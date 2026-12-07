@@ -245,36 +245,58 @@ function clip_proxy_pool_refresh(array $config, ?callable $stop = null, ?callabl
         }
     }
 
-    // 2) دفعة المرشحين
-    $all = (array)$pool['candidates'];
-    $sliceSize = max(5, (int)$config['proxy_slice_candidates']);
-    $slice = array_slice($all, (int)$pool['cursor'], $sliceSize);
-    $pool['cursor'] = (int)$pool['cursor'] + count($slice);
-    $wrapped = $pool['cursor'] >= count($all);
-    if ($wrapped) {
-        $pool['cursor'] = 0;
-    }
-    clip_proxy_pool_save($config, $pool);   // نحفظ المؤشر بدري
-
-    if (!$slice) {
-        $pool['updated'] = time();
-        clip_proxy_pool_save($config, $pool);
-        return ['candidates' => 0, 'reachable' => 0, 'good' => count($pool['proxies']), 'seconds' => 0, 'done' => true];
-    }
-
-    // 3) فلتر سريع: البروكسي بيوصل ليوتيوب؟
-    $reachable = clip_proxy_probe_many($slice, (int)($config['proxy_probe_concurrency'] ?? 12), (int)$config['proxy_tcp_timeout']);
-    $log('دفعة ' . count($slice) . ' · بيوصلوا: ' . count($reachable));
-
-    // 4) فلتر حقيقي: yt-dlp بيجيب لينك ستريم من خلاله؟
+    // البروكسيهات الشغالة دلوقتي
     $good = [];
     foreach ($pool['proxies'] as $p) {
         if ((int)($p['proven'] ?? 0) >= $cutoff) {
             $good[(string)$p['url']] = $p;
         }
     }
-    $queue = array_values(array_filter($reachable, static fn($px) => !isset($good[$px])));
 
+    // دفعة صيانة: لو المخزن قريب من الهدف، مندوّرش على جديد — بنعيد إثبات
+    // أقدم الشغالين عشان ما يقدمش ويسقط من المخزن وهو لسه شغال.
+    $maintenance = count($good) >= max(3, (int)ceil($target * 0.7));
+    $wrapped = false;
+
+    if ($maintenance) {
+        $ordered = array_values($good);
+        usort($ordered, static fn($a, $b) => ((int)($a['proven'] ?? 0)) <=> ((int)($b['proven'] ?? 0)));
+        $queue = array_map(
+            static fn($p) => (string)$p['url'],
+            array_slice($ordered, 0, max(1, (int)$config['proxy_reproof_count']))
+        );
+        $log('دفعة صيانة: ' . count($queue) . ' بروكسي');
+        $slice = [];
+        $reachable = $queue;
+    } else {
+        // 2) دفعة المرشحين
+        $all = (array)$pool['candidates'];
+        $sliceSize = max(5, (int)$config['proxy_slice_candidates']);
+        $slice = array_slice($all, (int)$pool['cursor'], $sliceSize);
+        $pool['cursor'] = (int)$pool['cursor'] + count($slice);
+        $wrapped = $pool['cursor'] >= count($all);
+        if ($wrapped) {
+            $pool['cursor'] = 0;
+        }
+        clip_proxy_pool_save($config, $pool);   // نحفظ المؤشر بدري
+
+        if (!$slice) {
+            $pool['updated'] = time();
+            clip_proxy_pool_save($config, $pool);
+            return ['candidates' => 0, 'reachable' => 0, 'good' => count($pool['proxies']), 'seconds' => 0, 'done' => true];
+        }
+
+        // 3) فلتر سريع: البروكسي بيوصل ليوتيوب؟
+        $reachable = clip_proxy_probe_many(
+            $slice,
+            (int)($config['proxy_probe_concurrency'] ?? 24),
+            (int)$config['proxy_tcp_timeout']
+        );
+        $log('دفعة ' . count($slice) . ' · بيوصلوا: ' . count($reachable));
+        $queue = array_values(array_filter($reachable, static fn($px) => !isset($good[$px])));
+    }
+
+    // 4) فلتر حقيقي: yt-dlp بيجيب لينك ستريم من خلاله؟
     $saveGood = static function (array $entry) use ($config): void {
         $current = clip_proxy_pool_state($config);
         $map = [];
@@ -291,7 +313,7 @@ function clip_proxy_pool_refresh(array $config, ?callable $stop = null, ?callabl
         $queue,
         (int)$config['proxy_concurrency'],
         (int)$config['proxy_ytdlp_timeout'],
-        $target,
+        $maintenance ? count($queue) : $target,
         $started + (float)$config['proxy_slice_budget'],
         $stop,
         static function (string $proxy) use (&$good, $saveGood, $log): void {
@@ -300,7 +322,10 @@ function clip_proxy_pool_refresh(array $config, ?callable $stop = null, ?callabl
             $saveGood($entry);
             $log('شغال: ' . $proxy);
         },
-        count($good)
+        $maintenance ? 0 : count($good),
+        static function (string $proxy) use ($config): void {
+            clip_proxy_note($config, $proxy, false);
+        }
     );
 
     // 5) نحفظ الحالة: نشيل اللي عدّى عليه الوقت، ونحدّث وقت آخر دفعة
@@ -340,7 +365,8 @@ function clip_ytdlp_probe_pool(
     float $deadline,
     ?callable $stop,
     callable $onGood,
-    int $alreadyGood = 0
+    int $alreadyGood = 0,
+    ?callable $onFail = null
 ): void {
     $bin = clip_yt_bin($config);
     if ($bin === null) {
@@ -424,6 +450,8 @@ function clip_ytdlp_probe_pool(
             if ($code === 0 && trim($item['out']) !== '') {
                 $goodCount++;
                 $onGood($item['proxy']);
+            } elseif ($onFail) {
+                $onFail($item['proxy']);
             }
 
             $fill();

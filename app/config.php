@@ -75,21 +75,27 @@ return [
         'https://raw.githubusercontent.com/monosans/proxy-list/main/proxies/http.txt',
         'https://raw.githubusercontent.com/proxifly/free-proxy-list/main/proxies/protocols/http/data.txt',
         'https://api.proxyscrape.com/v4/free-proxy-list/get?request=display_proxies&protocol=http&proxy_format=ipport&format=text',
+        'https://raw.githubusercontent.com/zloi-user/hideip.me/main/http.txt',
+        'https://raw.githubusercontent.com/vakhov/fresh-proxy-list/master/http.txt',
+        'https://raw.githubusercontent.com/roosterkid/openproxylist/main/HTTPS_RAW.txt',
+        'https://raw.githubusercontent.com/proxy4parsing/proxy-list/main/http.txt',
+        'https://raw.githubusercontent.com/mmpx12/proxy-list/master/http.txt',
     ],
     'proxy_pool_target'     => 20,   // عدد البروكسيهات الشغالة اللي بنحتفظ بيهم (10–30)
     'proxy_probe_limit'     => 200,  // أقصى عدد مرشحين بنفحصهم في التحديث الواحد
     'proxy_concurrency'     => 4,    // كام بروكسي بنجربهم في نفس الوقت
-    'proxy_probe_concurrency' => 12, // كام بروكسي بنفحصهم بالتوازي في الفلتر السريع
+    'proxy_probe_concurrency' => 24, // كام بروكسي بنفحصهم بالتوازي في الفلتر السريع
+    'proxy_reproof_count'     => 25,   // كام بروكسي شغال بنعيد إثباتهم في دفعة الصيانة
     'proxy_tries'           => 5,    // كام بروكسي بنجربهم للمهمة الواحدة
-    'proxy_max_age_minutes' => 45,   // البروكسي اللي عدّى عليه ده من غير نجاح بيتشال
+    'proxy_max_age_minutes' => 120,  // البروكسي اللي عدّى عليه ده من غير نجاح بيتشال
     'proxy_refresh_minutes' => 20,   // كل قد إيه العامل بيحدّث المخزن (15–30)
     'proxy_refresh_budget'  => 150,  // أقصى ثواني للتحديث الواحد (أداة يدوية)
     // الدفعات: العامل بيشتغل دفعة صغيرة كل شوية بدل عملية واحدة طويلة
-    'proxy_slice_candidates' => 40,   // كام مرشح في الدفعة
-    'proxy_slice_budget'     => 75,   // أقصى ثواني للدفعة
+    'proxy_slice_candidates' => 100,  // كام مرشح في الدفعة
+    'proxy_slice_budget'     => 110,  // أقصى ثواني للدفعة
     'proxy_slice_minutes'    => 2,    // كل قد إيه دفعة (طول ما لسه محتاجين بروكسيهات)
     'proxy_list_hours'       => 6,    // نعيد جلب القوائم كل قد إيه
-    'proxy_tcp_timeout'     => 4,    // مهلة فحص الوصول ليوتيوب
+    'proxy_tcp_timeout'     => 5,    // مهلة فحص الوصول ليوتيوب
     'proxy_ytdlp_timeout'   => 30,   // مهلة تجربة yt-dlp على بروكسي واحد
     'proxy_probe_url'       => 'https://www.youtube.com/watch?v=aqz-KE-bpKQ',
 
