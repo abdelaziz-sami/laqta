@@ -38,11 +38,15 @@ if (in_array('--stats', $argv ?? [], true)) {
 $bin = clip_yt_bin($config);
 echo 'yt-dlp: ' . ($bin ?? 'مش موجود') . "\n";
 
-$result = clip_proxy_pool_refresh($config, null, static function (string $m): void {
-    echo '  ' . $m . "\n";
-});
+// بنلف دفعات لحد ما نوصل للهدف أو نخلص عدد الدفعات المسموح
+$rounds = 0;
+do {
+    $result = clip_proxy_pool_refresh($config, null, static function (string $m): void {
+        echo '  ' . $m . "\n";
+    });
+    $rounds++;
+    echo 'دفعة ' . $rounds . ': مرشحين ' . $result['candidates'] . ' · بيوصلوا ' . $result['reachable']
+        . ' · شغالين ' . $result['good'] . ' · ' . $result['seconds'] . " ثانية\n";
+} while (!$result['done'] && $result['good'] < (int)$config['proxy_pool_target'] && $rounds < 8);
 
-echo 'مرشحين: ' . $result['candidates'] . "\n";
-echo 'بيوصلوا ليوتيوب: ' . $result['reachable'] . "\n";
-echo 'شغالين فعلاً: ' . $result['good'] . "\n";
-echo 'الوقت: ' . $result['seconds'] . " ثانية\n";
+echo 'الإجمالي الشغال: ' . $result['good'] . "\n";

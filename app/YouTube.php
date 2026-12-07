@@ -145,31 +145,56 @@ function clip_proxy_note(array $config, string $url, bool $ok): void
     clip_proxy_pool_save($config, $pool);
 }
 
-/**
- * تحديث المخزن: بنجيب قوائم عامة، بنفلترها بسرعة، وبعدين بنثبت
- * أي بروكسي بيقدر فعلاً يجيب لينك ستريم من يوتيوب.
- *
- * $stop: دالة بترجع true لو لازم نقف (مثلاً في شغل مستني في الطابور).
- */
-function clip_proxy_pool_refresh(array $config, ?callable $stop = null, ?callable $log = null): array
+/** الحالة الكاملة للمخزن (مع مؤشر الدفعات وقائمة المرشحين) */
+function clip_proxy_pool_state(array $config): array
 {
-    $started = microtime(true);
-    $budget = (float)($config['proxy_refresh_budget'] ?? 150);
-    $target = (int)$config['proxy_pool_target'];
-    $log = $log ?? static function (string $m): void {};
+    $pool = clip_proxy_pool_load($config);
+    return $pool + [
+        'updated'       => 0,
+        'proxies'       => [],
+        'cursor'        => 0,
+        'candidates'    => [],
+        'candidates_at' => 0,
+    ];
+}
 
-    // 1) نجيب القوائم
+/** طلب HTTP بسيط (cURL لو موجود) */
+function clip_http_get(string $url, int $timeout): ?string
+{
+    if (!function_exists('curl_init')) {
+        $body = @file_get_contents($url, false, stream_context_create([
+            'http' => ['timeout' => $timeout, 'user_agent' => 'laqta/1.0 (+clip site)'],
+        ]));
+        return is_string($body) && $body !== '' ? $body : null;
+    }
+    $ch = curl_init($url);
+    curl_setopt_array($ch, [
+        CURLOPT_RETURNTRANSFER => true,
+        CURLOPT_CONNECTTIMEOUT => 8,
+        CURLOPT_TIMEOUT        => $timeout,
+        CURLOPT_FOLLOWLOCATION => true,
+        CURLOPT_MAXREDIRS      => 2,
+        CURLOPT_USERAGENT      => 'laqta/1.0 (+clip site)',
+    ]);
+    $body = curl_exec($ch);
+    $code = (int)curl_getinfo($ch, CURLINFO_RESPONSE_CODE);
+    curl_close($ch);
+    if (!is_string($body) || $body === '' || $code >= 400) {
+        return null;
+    }
+    return $body;
+}
+
+/** بنجيب القوائم العامة ونطلع منها ip:port */
+function clip_proxy_fetch_lists(array $config, ?callable $log = null): array
+{
     $candidates = [];
     foreach ((array)$config['proxy_sources'] as $source) {
-        if ($stop && $stop()) {
-            break;
-        }
-        $body = @file_get_contents($source, false, stream_context_create([
-            'http' => ['timeout' => 12, 'user_agent' => 'laqta/1.0 (+clip site)'],
-            'ssl'  => ['verify_peer' => true, 'verify_peer_name' => true],
-        ]));
-        if (!is_string($body) || $body === '') {
-            $log('المصدر فشل: ' . $source);
+        $body = clip_http_get((string)$source, 15);
+        if ($body === null) {
+            if ($log) {
+                $log('المصدر فشل: ' . $source);
+            }
             continue;
         }
         foreach (preg_split('/\r?\n/', $body) ?: [] as $line) {
@@ -186,39 +211,79 @@ function clip_proxy_pool_refresh(array $config, ?callable $stop = null, ?callabl
     }
     $candidates = array_values(array_unique($candidates));
     shuffle($candidates);
-    $candidates = array_slice($candidates, 0, (int)$config['proxy_probe_limit']);
-    $log('مرشحين: ' . count($candidates));
+    return $candidates;
+}
 
-    // 2) فلتر سريع: البروكسي يقدر يوصل ليوتيوب؟ (بالتوازي)
-    $reachable = clip_proxy_probe_many($candidates, 40, (int)$config['proxy_tcp_timeout']);
-    $log('بيوصلوا ليوتيوب: ' . count($reachable));
-
-    // 3) فلتر حقيقي: yt-dlp يقدر يجيب لينك ستريم من خلاله (بالتوازي كذلك)
-    $pool = clip_proxy_pool_load($config);
-    $pool['updated'] = time();   // بداية المحاولة، عشان ما نعيدهاش ورا بعض
-    clip_proxy_pool_save($config, $pool);
-
-    $good = [];
+/**
+ * دفعة واحدة من التحديث: بناخد جزء من المرشحين، بنفلترهم، وبنثبت الشغال منهم.
+ *
+ * الدفعات مهمة على الاستضافة المجانية: العامل بيشتغل شوية ويرجع، ومفيش عملية
+ * واحدة طويلة بتتقفل في النص. كل نجاح بيتحفظ فورًا، والمؤشر بيتحفظ كمان،
+ * فالمرة الجاية بتكمل من حيث وقفت.
+ */
+function clip_proxy_pool_refresh(array $config, ?callable $stop = null, ?callable $log = null): array
+{
+    $started = microtime(true);
+    $log = $log ?? static function (string $m): void {};
+    $target = (int)$config['proxy_pool_target'];
+    $pool = clip_proxy_pool_state($config);
     $cutoff = time() - (int)$config['proxy_max_age_minutes'] * 60;
+
+    // 1) القوائم: بنجيبها مرة وبنستخدمها على دفعات (القوائم بتتغير كل ساعة)
+    $listAge = time() - (int)$pool['candidates_at'];
+    if (!$pool['candidates'] || $listAge > (int)$config['proxy_list_hours'] * 3600) {
+        $fresh = clip_proxy_fetch_lists($config, $log);
+        if ($fresh) {
+            $pool['candidates'] = $fresh;
+            $pool['candidates_at'] = time();
+            $pool['cursor'] = 0;
+            $log('قوائم جديدة: ' . count($fresh));
+        } elseif (!$pool['candidates']) {
+            $pool['updated'] = time();
+            clip_proxy_pool_save($config, $pool);
+            return ['candidates' => 0, 'reachable' => 0, 'good' => count($pool['proxies']), 'seconds' => 0, 'done' => true];
+        }
+    }
+
+    // 2) دفعة المرشحين
+    $all = (array)$pool['candidates'];
+    $sliceSize = max(5, (int)$config['proxy_slice_candidates']);
+    $slice = array_slice($all, (int)$pool['cursor'], $sliceSize);
+    $pool['cursor'] = (int)$pool['cursor'] + count($slice);
+    $wrapped = $pool['cursor'] >= count($all);
+    if ($wrapped) {
+        $pool['cursor'] = 0;
+    }
+    clip_proxy_pool_save($config, $pool);   // نحفظ المؤشر بدري
+
+    if (!$slice) {
+        $pool['updated'] = time();
+        clip_proxy_pool_save($config, $pool);
+        return ['candidates' => 0, 'reachable' => 0, 'good' => count($pool['proxies']), 'seconds' => 0, 'done' => true];
+    }
+
+    // 3) فلتر سريع: البروكسي بيوصل ليوتيوب؟
+    $reachable = clip_proxy_probe_many($slice, (int)($config['proxy_probe_concurrency'] ?? 12), (int)$config['proxy_tcp_timeout']);
+    $log('دفعة ' . count($slice) . ' · بيوصلوا: ' . count($reachable));
+
+    // 4) فلتر حقيقي: yt-dlp بيجيب لينك ستريم من خلاله؟
+    $good = [];
     foreach ($pool['proxies'] as $p) {
         if ((int)($p['proven'] ?? 0) >= $cutoff) {
             $good[(string)$p['url']] = $p;
         }
     }
-    $queue = array_values(array_filter($reachable, static fn($p) => !isset($good[$p])));
+    $queue = array_values(array_filter($reachable, static fn($px) => !isset($good[$px])));
 
-    // كل نجاح بيتحفظ فورًا، فلو التحديث اتقطع مفيش شغل بيضيع
     $saveGood = static function (array $entry) use ($config): void {
-        $current = clip_proxy_pool_load($config);
+        $current = clip_proxy_pool_state($config);
         $map = [];
         foreach ($current['proxies'] as $p) {
             $map[(string)$p['url']] = $p;
         }
         $map[(string)$entry['url']] = $entry;
-        clip_proxy_pool_save($config, [
-            'updated' => (int)($current['updated'] ?? time()),
-            'proxies' => array_values($map),
-        ]);
+        $current['proxies'] = array_values($map);
+        clip_proxy_pool_save($config, $current);
     };
 
     clip_ytdlp_probe_pool(
@@ -227,7 +292,7 @@ function clip_proxy_pool_refresh(array $config, ?callable $stop = null, ?callabl
         (int)$config['proxy_concurrency'],
         (int)$config['proxy_ytdlp_timeout'],
         $target,
-        $started + $budget,
+        $started + (float)$config['proxy_slice_budget'],
         $stop,
         static function (string $proxy) use (&$good, $saveGood, $log): void {
             $entry = ['url' => $proxy, 'proven' => time(), 'ok' => 1, 'fails' => 0];
@@ -238,21 +303,27 @@ function clip_proxy_pool_refresh(array $config, ?callable $stop = null, ?callabl
         count($good)
     );
 
-    // نشيل اللي عدّى عليه الوقت من غير نجاح
-    $pool = clip_proxy_pool_load($config);
+    // 5) نحفظ الحالة: نشيل اللي عدّى عليه الوقت، ونحدّث وقت آخر دفعة
+    $current = clip_proxy_pool_state($config);
     $kept = [];
-    foreach ($pool['proxies'] as $p) {
+    foreach ($current['proxies'] as $p) {
         if ((int)($p['proven'] ?? 0) >= $cutoff) {
             $kept[] = $p;
         }
     }
-    clip_proxy_pool_save($config, ['updated' => (int)$pool['updated'], 'proxies' => $kept]);
+    $current['proxies'] = $kept;
+    $current['updated'] = time();
+    $current['cursor'] = $pool['cursor'];
+    $current['candidates'] = $pool['candidates'];
+    $current['candidates_at'] = $pool['candidates_at'];
+    clip_proxy_pool_save($config, $current);
 
     return [
-        'candidates' => count($candidates),
+        'candidates' => count($slice),
         'reachable'  => count($reachable),
         'good'       => count($kept),
         'seconds'    => (int)round(microtime(true) - $started),
+        'done'       => $wrapped,
     ];
 }
 
@@ -377,9 +448,20 @@ function clip_ytdlp_probe_pool(
  */
 function clip_yt_maybe_refresh(array $config, $jobs): void
 {
-    $pool = clip_proxy_pool_load($config);
+    $pool = clip_proxy_pool_state($config);
     $age = $pool['updated'] ? time() - (int)$pool['updated'] : PHP_INT_MAX;
-    if ($age < (int)$config['proxy_refresh_minutes'] * 60) {
+    $cutoff = time() - (int)$config['proxy_max_age_minutes'] * 60;
+    $fresh = 0;
+    foreach ($pool['proxies'] as $p) {
+        if ((int)($p['proven'] ?? 0) >= $cutoff) {
+            $fresh++;
+        }
+    }
+    // لسه محتاجين بروكسيهات؟ نشتغل كل شوية. وإلا نكتفي بالتحديث الدوري.
+    $interval = $fresh < (int)$config['proxy_pool_target']
+        ? (int)$config['proxy_slice_minutes'] * 60
+        : (int)$config['proxy_refresh_minutes'] * 60;
+    if ($age < $interval) {
         return;
     }
     $storage = rtrim((string)$config['storage'], '/');

@@ -45,6 +45,9 @@ foreach ([
     'CLIP_PROXY_REFRESH'     => 'proxy_refresh_minutes',
     'CLIP_PROXY_PROBE_LIMIT' => 'proxy_probe_limit',
     'CLIP_PROXY_CONCURRENCY' => 'proxy_concurrency',
+    'CLIP_PROXY_SLICE_BUDGET' => 'proxy_slice_budget',
+    'CLIP_PROXY_SLICE_SIZE'   => 'proxy_slice_candidates',
+    'CLIP_PROXY_SLICE_MINUTES' => 'proxy_slice_minutes',
 ] as $envName => $key) {
     $v = getenv($envName);
     if ($v !== false && $v !== '' && (int)$v > 0) {

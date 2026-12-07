@@ -79,10 +79,16 @@ return [
     'proxy_pool_target'     => 20,   // عدد البروكسيهات الشغالة اللي بنحتفظ بيهم (10–30)
     'proxy_probe_limit'     => 200,  // أقصى عدد مرشحين بنفحصهم في التحديث الواحد
     'proxy_concurrency'     => 4,    // كام بروكسي بنجربهم في نفس الوقت
+    'proxy_probe_concurrency' => 12, // كام بروكسي بنفحصهم بالتوازي في الفلتر السريع
     'proxy_tries'           => 5,    // كام بروكسي بنجربهم للمهمة الواحدة
     'proxy_max_age_minutes' => 45,   // البروكسي اللي عدّى عليه ده من غير نجاح بيتشال
     'proxy_refresh_minutes' => 20,   // كل قد إيه العامل بيحدّث المخزن (15–30)
-    'proxy_refresh_budget'  => 150,  // أقصى ثواني للتحديث الواحد
+    'proxy_refresh_budget'  => 150,  // أقصى ثواني للتحديث الواحد (أداة يدوية)
+    // الدفعات: العامل بيشتغل دفعة صغيرة كل شوية بدل عملية واحدة طويلة
+    'proxy_slice_candidates' => 40,   // كام مرشح في الدفعة
+    'proxy_slice_budget'     => 75,   // أقصى ثواني للدفعة
+    'proxy_slice_minutes'    => 2,    // كل قد إيه دفعة (طول ما لسه محتاجين بروكسيهات)
+    'proxy_list_hours'       => 6,    // نعيد جلب القوائم كل قد إيه
     'proxy_tcp_timeout'     => 4,    // مهلة فحص الوصول ليوتيوب
     'proxy_ytdlp_timeout'   => 30,   // مهلة تجربة yt-dlp على بروكسي واحد
     'proxy_probe_url'       => 'https://www.youtube.com/watch?v=aqz-KE-bpKQ',
