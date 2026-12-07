@@ -19,6 +19,7 @@ $envMap = [
     'ffmpeg'  => 'FFMPEG_BIN',
     'ffprobe' => 'FFPROBE_BIN',
     'php_bin' => 'PHP_BIN',
+    'api_token' => 'CLIP_API_TOKEN',
 ];
 foreach ($envMap as $key => $envName) {
     $v = getenv($envName);
@@ -30,6 +31,7 @@ foreach ([
     'CLIP_MAX_UPLOAD_MB' => ['max_upload_bytes', 1024 * 1024],
     'CLIP_MAX_DURATION'  => ['max_duration_sec', 1],
     'CLIP_KEEP_HOURS'    => ['keep_hours', 1],
+    'CLIP_API_MAX_JOBS_PER_HOUR' => ['api_jobs_per_hour', 1],
 ] as $envName => [$key, $mult]) {
     $v = getenv($envName);
     if ($v !== false && $v !== '') {

@@ -36,5 +36,14 @@ chown -R www-data:www-data /var/www/html/storage
   done
 ) &
 
-echo "لقطة شغال على المنفذ ${PORT}"
-exec apache2-foreground
+# البوت بيتكلم مع الموقع جوه نفس الحاوية، مش من الإنترنت
+export CLIP_API_BASE="${CLIP_API_BASE:-http://127.0.0.1:${PORT}}"
+# بيانات البوت مؤقتة زي باقي التخزين (مفيش قرص دائم على الخطة المجانية)
+export DATA_DIR="${DATA_DIR:-/var/www/html/storage/bot}"
+export BOT_TOKEN="${BOT_TOKEN:-}"
+export CLIP_API_TOKEN="${CLIP_API_TOKEN:-}"
+mkdir -p "${DATA_DIR}"
+chown -R www-data:www-data /var/www/html/storage
+
+echo "لقطة شغال على المنفذ ${PORT} · البوت بيبعت على ${CLIP_API_BASE}"
+exec /usr/bin/supervisord -c /etc/supervisor/conf.d/laqta.conf

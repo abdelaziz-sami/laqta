@@ -15,3 +15,9 @@ services:
         value: "120"
       - key: CLIP_KEEP_HOURS
         value: "2"
+      # مفتاح الـ API للبوت: بيتظبط من لوحة Render، مش من الريبو
+      - key: CLIP_API_TOKEN
+        sync: false
+      # توكن بوت تيليجرام: من لوحة Render، مش من الريبو
+      - key: BOT_TOKEN
+        sync: false
