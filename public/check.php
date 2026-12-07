@@ -51,6 +51,9 @@ if ($ffmpegPath !== null) {
     }
 }
 
+// cURL (لتحميل اللينكات)
+$add('إضافة cURL', function_exists('curl_init'), function_exists('curl_init') ? 'متاحة' : 'مش موجودة', 'الطلب من لينك محتاج cURL؛ الرفع شغال من غيره.');
+
 // التخزين
 $storage = rtrim((string)$config['storage'], '/');
 $add('مجلد التخزين', is_dir($storage) && is_writable($storage), $storage, 'اعمل المجلد وخليه قابل للكتابة للمستخدم اللي بيشغل الموقع.');

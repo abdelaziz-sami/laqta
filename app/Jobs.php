@@ -202,8 +202,10 @@ class Jobs
         return max(0, count($files) - 2);
     }
 
-    /** مسح المهام القديمة (وملفاتها) */
-    public function purge(int $keepSeconds): int
+    /**
+     * مسح القديم: الفيديو الأصلي بعد sourceSeconds، والمهمة كلها بعد keepSeconds.
+     */
+    public function purge(int $keepSeconds, ?int $sourceSeconds = null): int
     {
         $removed = 0;
         $now = time();
@@ -233,6 +235,13 @@ class Jobs
                 $this->removeDir($dir);
                 @unlink($this->root . '/running/' . $name);
                 $removed++;
+                continue;
+            }
+            // الفيديو الأصلي بيتشال قبل المخرجات
+            if ($sourceSeconds !== null && $age > $sourceSeconds) {
+                foreach (glob($dir . '/source.*') ?: [] as $source) {
+                    @unlink($source);
+                }
             }
         }
         // علامات طابور بلا مهمة

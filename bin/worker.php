@@ -22,6 +22,7 @@ require dirname(__DIR__) . '/app/bootstrap.php';
 
 use Clip\Jobs;
 use Clip\Pipeline;
+use Clip\UserError;
 
 $args = $argv ?? [];
 $once = in_array('--once', $args, true);
@@ -43,13 +44,14 @@ if (!$lock || !flock($lock, LOCK_EX | LOCK_NB)) {
 }
 
 $stages = [
-    'probe'   => [0, 4,   'بقرا الفيديو'],
-    'analyze' => [4, 18,  'بدور على أقوى لقطة'],
-    'cut'     => [18, 36, 'بقص اللقطة'],
-    'sticker' => [36, 52, 'بعمل الستيكر'],
-    'clip'    => [52, 78, 'بعمل الكليب'],
-    'square'  => [78, 92, 'بعمل نسخة الواتساب'],
-    'voice'   => [92, 99, 'بجهز الصوت'],
+    'download' => [0, 6,   'بنزّل الفيديو من اللينك'],
+    'probe'    => [6, 9,   'بقرا الفيديو'],
+    'analyze'  => [9, 22,  'بدور على أقوى لقطة'],
+    'cut'      => [22, 40, 'بقص اللقطة'],
+    'sticker'  => [40, 56, 'بعمل الستيكر'],
+    'clip'     => [56, 80, 'بعمل الكليب'],
+    'square'   => [80, 94, 'بعمل نسخة الواتساب'],
+    'voice'    => [94, 99, 'بجهز الصوت'],
 ];
 
 /**
@@ -61,19 +63,8 @@ function run_job(Jobs $jobs, array $config, string $id, array $stages): void
     if ($job === null) {
         return;
     }
-    $dir     = $jobs->dir($id);
-    $files   = $dir . '/files';
-    $sources = glob($dir . '/source.*') ?: [];
-    if (!$sources) {
-        $jobs->update($id, [
-            'status'  => 'failed',
-            'stage'   => 'failed',
-            'message' => 'الفيديو الأصلي مش موجود على السيرفر.',
-            'error'   => 'source file missing',
-        ]);
-        return;
-    }
-    $source = $sources[0];
+    $dir   = $jobs->dir($id);
+    $files = $dir . '/files';
 
     $stageState = ['stage' => 'probe', 'last' => 0.0];
     $progress = static function (string $stage, float $fraction, ?string $message = null) use ($jobs, $id, $stages, &$stageState): void {
@@ -105,6 +96,34 @@ function run_job(Jobs $jobs, array $config, string $id, array $stages): void
     ]);
 
     try {
+        // 1) نجيب الملف: مرفوع خلاص، أو بيتنزّل من لينك
+        $kind = (string)($job['source']['kind'] ?? 'upload');
+        if ($kind === 'url') {
+            $progress('download', 0.0);
+            $got = clip_download(
+                (string)($job['source']['url'] ?? ''),
+                $dir,
+                $config,
+                static function (float $f) use ($progress): void {
+                    $progress('download', $f);
+                }
+            );
+            $source = $got['path'];
+            $jobs->update($id, ['source' => array_merge((array)($job['source'] ?? []), [
+                'name'  => $got['name'],
+                'bytes' => $got['bytes'],
+                'ext'   => $got['ext'],
+            ])]);
+            $job = $jobs->get($id) ?? $job;
+        } else {
+            $sources = glob($dir . '/source.*') ?: [];
+            if (!$sources) {
+                throw new UserError('الفيديو الأصلي مش موجود على السيرفر.', 410);
+            }
+            $source = $sources[0];
+        }
+
+        $progress('probe', 0.0);
         $pipeline = new Pipeline($config);
         $info = $pipeline->probe($source);
         $jobs->update($id, ['source' => array_merge((array)($job['source'] ?? []), [
@@ -117,7 +136,11 @@ function run_job(Jobs $jobs, array $config, string $id, array $stages): void
 
         $duration = (float)$info['duration'];
         if ($duration < (float)$config['min_duration_sec']) {
-            throw new \RuntimeException('الفيديو قصير أوي، مش قادر أطلع منه لقطة.');
+            throw new UserError('الفيديو قصير أوي، مش قادر أطلع منه لقطة.', 400);
+        }
+        if ($duration > (float)$config['max_duration_sec']) {
+            $maxMin = (int)round(((int)$config['max_duration_sec']) / 60);
+            throw new UserError('الفيديو طويل أوي. الحد ' . $maxMin . ' دقايق (' . fmt_clock($duration) . ' ده).', 413);
         }
 
         $clipLength = min((float)$config['clip_length'], max(1.0, $duration));
@@ -251,9 +274,12 @@ function run_job(Jobs $jobs, array $config, string $id, array $stages): void
         ]);
         $jobs->log($id, 'done', 'خلصت في ' . (time() - (int)($job['started'] ?? time())) . ' ثانية');
     } catch (\Throwable $e) {
-        $message = 'حصلت مشكلة وأنا بجهز اللقطة. جرب تاني بعد شوية.';
-        if (stripos($e->getMessage(), 'وقت أطول') !== false) {
+        if ($e instanceof UserError) {
+            $message = $e->getMessage();
+        } elseif (stripos($e->getMessage(), 'وقت أطول') !== false) {
             $message = 'الفيديو تقيل والسيرفر خد وقت أطول من المسموح. جرب فيديو أقصر.';
+        } else {
+            $message = 'حصلت مشكلة وأنا بجهز اللقطة. جرب تاني بعد شوية.';
         }
         $jobs->update($id, [
             'status'       => 'failed',
@@ -285,7 +311,7 @@ $idleSince = time();
 while (true) {
     $id = $jobs->claimNext();
     if ($id === null) {
-        $jobs->purge((int)$config['keep_hours'] * 3600);
+        $jobs->purge((int)$config['keep_hours'] * 3600, (int)$config['source_keep_hours'] * 3600);
         if ($once) {
             break;
         }

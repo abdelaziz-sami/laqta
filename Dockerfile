@@ -7,7 +7,7 @@ ENV DEBIAN_FRONTEND=noninteractive
 
 # ffmpeg من دبيان بييجي مع libx264 و libvpx-vp9 و libopus و aac
 RUN apt-get update \
-    && apt-get install -y --no-install-recommends ffmpeg python3 python3-requests supervisor \
+    && apt-get install -y --no-install-recommends ffmpeg yt-dlp python3 python3-requests supervisor \
     && rm -rf /var/lib/apt/lists/*
 
 # إعدادات PHP (حدود الرفع والذاكرة والوقت)

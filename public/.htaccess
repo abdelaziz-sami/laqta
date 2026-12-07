@@ -23,9 +23,9 @@ DirectoryIndex index.php
   php_flag log_errors 1
 </IfModule>
 
+# مسارات الـ API بالشكل /api/jobs/<id>/another
 <IfModule mod_rewrite.c>
   RewriteEngine On
-  # واجهة البوت: /api/clip للرفع و /api/clip/<id> للحالة (نفس api.php)
-  RewriteRule ^api/clip/?$ api.php [L,QSA]
-  RewriteRule ^api/clip/([a-f0-9]{32})/?$ api.php?id=$1 [L,QSA]
+  RewriteCond %{REQUEST_FILENAME} !-f
+  RewriteRule ^api/(.*)$ api.php/$1 [L,QSA]
 </IfModule>

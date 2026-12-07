@@ -165,7 +165,7 @@
     var percentEl = document.getElementById('job-percent');
     var messageEl = document.getElementById('job-message');
     var stageEls = document.querySelectorAll('#stages li');
-    var order = ['analyze', 'cut', 'sticker', 'clip', 'square', 'voice'];
+    var order = ['download', 'analyze', 'cut', 'sticker', 'clip', 'square', 'voice'];
     var failures = 0;
 
     function paint(state) {

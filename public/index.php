@@ -7,16 +7,23 @@ require dirname(__DIR__) . '/app/bootstrap.php';
 $maxBytes = effective_max_bytes($config);
 $maxMb    = max(1, (int)floor($maxBytes / (1024 * 1024)));
 $maxMin   = (int)round(((int)$config['max_duration_sec']) / 60);
-$title    = 'ارفع فيديو';
+$mode     = (($_GET['mode'] ?? 'file') === 'link') ? 'link' : 'file';
+$title    = $mode === 'link' ? 'لينك فيديو' : 'ارفع فيديو';
 
 require __DIR__ . '/../app/views/header.php';
 ?>
 
 <section class="hero">
   <h1>طلع ستيكر وكليب من أي فيديو</h1>
-  <p class="lead">ارفع فيديو من موبايلك أو الكمبيوتر، والموقع بيختار أقوى لقطة فيه ويرجعلك الملفات جاهزة.</p>
+  <p class="lead">ارفع فيديو من جهازك أو حط لينك مباشر، والموقع بيختار أقوى لقطة فيه ويرجعلك الملفات جاهزة.</p>
 </section>
 
+<nav class="tabs" aria-label="طريقة الإدخال">
+  <a class="tab <?= $mode === 'file' ? 'active' : '' ?>" href="<?= h(url('index.php?mode=file')) ?>">ارفع فيديو</a>
+  <a class="tab <?= $mode === 'link' ? 'active' : '' ?>" href="<?= h(url('index.php?mode=link')) ?>">لينك فيديو</a>
+</nav>
+
+<?php if ($mode === 'file'): ?>
 <form id="upload-form" class="card upload-card" action="<?= h(url('upload.php')) ?>" method="post" enctype="multipart/form-data" data-max-bytes="<?= (int)$maxBytes ?>">
   <div id="dropzone" class="dropzone">
     <input id="file-input" class="file-input" type="file" name="video"
@@ -49,6 +56,22 @@ require __DIR__ . '/../app/views/header.php';
 
   <button type="submit" class="btn btn-primary btn-block" id="submit-btn" disabled>ارفع وطلع اللقطة</button>
 </form>
+<?php else: ?>
+<form id="link-form" class="card upload-card" action="<?= h(url('upload.php')) ?>" method="post">
+  <label class="field-label" for="url">لينك مباشر لملف فيديو</label>
+  <div class="url-row">
+    <input id="url" class="text-input url-input" type="url" name="url"
+           placeholder="https://example.com/clip.mp4" dir="ltr" required>
+    <button class="btn btn-primary" type="submit">هات اللقطة</button>
+  </div>
+  <p class="hint">
+    لازم لينك ينتهي بملف فيديو (mp4, mov, webm, mkv) ·
+    أقصى حجم <b><?= $maxMb ?> ميجا</b> وأقصى طول <b><?= $maxMin ?> دقايق</b>.
+    <br>
+    لينك صفحة زي يوتيوب أو تيك توك أو إنستجرام مش هيشتغل — نزّل الفيديو وارفعه من التاب التاني.
+  </p>
+</form>
+<?php endif; ?>
 
 <section class="features">
   <div class="feature">

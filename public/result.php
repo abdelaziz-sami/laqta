@@ -115,18 +115,27 @@ require __DIR__ . '/../app/views/header.php';
   <?php endforeach; ?>
 </div>
 
+<?php
+  $candidates  = (int)($window['candidates'] ?? 1);
+  $sourceAlive = clip_source_exists($config, $id);
+  $canAnother  = clip_can_another($config, $job);
+?>
 <section class="card actions-card">
+<?php if ($sourceAlive): ?>
   <div class="action-row">
     <form method="post" action="<?= h(url('again.php')) ?>">
       <input type="hidden" name="id" value="<?= h($id) ?>">
       <input type="hidden" name="mode" value="another">
-      <button class="btn btn-ghost" type="submit"
-        <?= ((int)($job['candidate'] ?? 0) + 1 >= (int)($window['candidates'] ?? 1)) ? 'disabled' : '' ?>>
+      <button class="btn btn-ghost" type="submit" <?= $canAnother ? '' : 'disabled' ?>>
         <?= icon('refresh') ?> لقطة تانية
       </button>
     </form>
     <span class="muted small">
-      <?= (int)($window['candidates'] ?? 1) ?> لقطات متاحة من الفيديو ده.
+      <?php if ($canAnother): ?>
+        <?= $candidates ?> لقطات متاحة من الفيديو ده، دي رقم <?= (int)($job['candidate'] ?? 0) + 1 ?>.
+      <?php else: ?>
+        دي آخر لقطة في الفيديو.
+      <?php endif; ?>
     </span>
   </div>
 
@@ -137,6 +146,14 @@ require __DIR__ . '/../app/views/header.php';
     <input id="start" class="text-input" type="text" name="start" placeholder="1:23" inputmode="numeric" required>
     <button class="btn btn-ghost" type="submit">قص من هنا</button>
   </form>
+<?php else: ?>
+  <p class="muted small">
+    <?= icon('clock') ?>
+    الفيديو الأصلي اتمسح من السيرفر بعد <?= (int)$config['source_keep_hours'] ?> ساعة،
+    فمش ممكن أعمل لقطة تانية من الطلب ده. الملفات اللي فوق شغالة عادي.
+    <a href="<?= h(url('index.php')) ?>">ارفع الفيديو تاني</a> لو محتاج لقطة غيرها.
+  </p>
+<?php endif; ?>
 </section>
 
 <p class="center muted small">

@@ -34,5 +34,6 @@ json_out([
     'window'   => $job['window'] ?? null,
     'outputs'  => $outputs,
     'result'   => url('result.php?id=' . $id),
+    'can_another' => clip_can_another($config, $job),
     'elapsed'  => isset($job['started']) ? max(0, time() - (int)$job['started']) : 0,
 ]);

@@ -16,7 +16,7 @@ define('CLIPWEB', true);
 require dirname(__DIR__) . '/app/bootstrap.php';
 
 $jobs = jobs_repo($config);
-$removed = $jobs->purge((int)$config['keep_hours'] * 3600);
+$removed = $jobs->purge((int)$config['keep_hours'] * 3600, (int)$config['source_keep_hours'] * 3600);
 
 // ملفات الحدود القديمة
 $limits = rtrim((string)$config['storage'], '/') . '/limits';

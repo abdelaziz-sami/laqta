@@ -2,249 +2,176 @@
 declare(strict_types=1);
 
 /**
- * واجهة API للبوت (محمية بمفتاح مشترك).
+ * API بسيط (JSON) لنفس الموقع — عشان أي عميل تاني يقدر يستخدمه
+ * من غير ما يعدي على الصفحات.
  *
- *   POST /api.php        multipart/form-data: video=<file>   +  X-Api-Token: <token>
- *        بيرجع: {"id": "...", "status": "queued", "status_url": "..."}
+ *   POST api.php?action=create            ملف الفيديو في الحقل video (multipart)
+ *   GET  api.php?action=status&id=...     حالة الطلب والمخرجات
+ *   POST api.php?action=another&id=...    لقطة تانية (من غير رفع تاني)
+ *   POST api.php?action=start&id=...&start=1:23   لقطة من وقت معين
+ *   GET  api.php?action=file&id=...&f=clip        الملف نفسه (بيدعم Range)
  *
- *   GET  /api.php?id=<job id>   +  X-Api-Token: <token>
- *        بيرجع حالة المهمة، ولما تخلص بيرجع روابط التحميل الأربعة.
+ * نفس المسارات متاحة كمان بالشكل /api/jobs/<id>/another على Apache
+ * (شوف .htaccess)، وكل الردود JSON.
  *
- * المفتاح بيتقرا من متغير البيئة CLIP_API_TOKEN ومش موجود في الكود ولا في الريبو.
- * المهمة بتدخل نفس الطابور ونفس العامل ونفس خط الإنتاج اللي الصفحات بتستخدمه.
+ * المصادقة: لو CLIP_API_KEY متظبط، لازم هيدر X-Api-Key في كل طلب.
+ * الطلب نفسه بيتعرف بالـ id (32 حرف عشوائي) — ده المفتاح الفعلي للطلب.
  */
 
 define('CLIPWEB', true);
 require dirname(__DIR__) . '/app/bootstrap.php';
 
 use Clip\Jobs;
+use Clip\UserError;
 
-/** رابط مطلق (البوت مش هيعرف يكمّل مسار نسبي) */
-function api_abs_url(string $path): string
-{
-    $https = (!empty($_SERVER['HTTPS']) && $_SERVER['HTTPS'] !== 'off')
-        || (strtolower((string)($_SERVER['HTTP_X_FORWARDED_PROTO'] ?? '')) === 'https');
-    $host = (string)($_SERVER['HTTP_HOST'] ?? 'localhost');
-    $dir  = rtrim(str_replace('\\', '/', dirname((string)($_SERVER['SCRIPT_NAME'] ?? '/'))), '/');
-    if ($dir === '.' || $dir === '\\') {
-        $dir = '';
-    }
-    return ($https ? 'https' : 'http') . '://' . $host . $dir . '/' . ltrim($path, '/');
-}
-
-/** المفتاح المشترك من متغير البيئة */
-$expected = trim((string)($config['api_token'] ?? ''));
-if ($expected === '') {
-    json_out(['error' => 'api_disabled', 'detail' => 'CLIP_API_TOKEN is not configured on this server'], 503);
-}
-
-$given = (string)($_SERVER['HTTP_X_API_TOKEN'] ?? $_SERVER['HTTP_X_CLIP_TOKEN'] ?? '');
-if ($given === '' && isset($_POST['token']) && is_string($_POST['token'])) {
-    $given = $_POST['token'];
-}
-if ($given === '' && isset($_GET['token']) && is_string($_GET['token'])) {
-    $given = $_GET['token'];
-}
-if ($given === '' && isset($_SERVER['HTTP_AUTHORIZATION'])) {
-    $auth = (string)$_SERVER['HTTP_AUTHORIZATION'];
-    if (stripos($auth, 'Bearer ') === 0) {
-        $given = trim(substr($auth, 7));
+// ---------- المصادقة ----------
+$apiKey = trim((string)($config['api_key'] ?? ''));
+if ($apiKey !== '') {
+    $given = (string)($_SERVER['HTTP_X_API_KEY'] ?? ($_GET['key'] ?? ''));
+    if (!hash_equals($apiKey, $given)) {
+        header('WWW-Authenticate: X-Api-Key');
+        json_out(['error' => 'مفتاح الـ API غلط أو ناقص.', 'code' => 'unauthorized'], 401);
     }
 }
-if ($given === '' || !hash_equals($expected, $given)) {
-    header('WWW-Authenticate: Bearer');
-    json_out(['error' => 'unauthorized', 'detail' => 'missing or wrong token'], 401);
-}
 
-/** شكل المهمة في الرد */
-function api_job_payload(array $job, array $config): array
-{
-    $id     = (string)$job['id'];
-    $status = (string)($job['status'] ?? 'queued');
-    $labels = [
-        'clip'    => 'كليب 720x1280 مع الصوت',
-        'sticker' => 'ستيكر تليجرام webm',
-        'square'  => 'نسخة مربعة للواتساب',
-        'voice'   => 'الصوت لوحده ogg',
-    ];
-    $outputs = [];
-    foreach ((array)($job['outputs'] ?? []) as $key => $info) {
-        if (!isset($labels[$key])) {
-            continue;
-        }
-        $outputs[$key] = [
-            'label'        => $labels[$key],
-            'url'          => api_abs_url('file.php?id=' . $id . '&f=' . $key),
-            'download_url' => api_abs_url('file.php?id=' . $id . '&f=' . $key . '&download=1'),
-            'bytes'        => (int)($info['bytes'] ?? 0),
-        ];
-    }
-
-    $source = (array)($job['source'] ?? []);
-    $window = $job['window'] ?? null;
-    if (is_array($window) && isset($window['start'], $window['end'])) {
-        $window = ['start' => (float)$window['start'], 'end' => (float)$window['end']];
-    } else {
-        $window = null;
-    }
-
-    // روابط مسطّحة بأسماء البوت (sticker / video / wa / voice) + تفصيل في outputs
-    $sticker = $outputs['sticker']['url'] ?? null;
-    $video   = $outputs['clip']['url'] ?? null;
-    $wa      = $outputs['square']['url'] ?? null;
-    $voice   = $outputs['voice']['url'] ?? null;
-
-    return [
-        'id'       => $id,
-        'status'   => $status,
-        'stage'    => (string)($job['stage'] ?? ''),
-        'progress' => (int)($job['progress'] ?? 0),
-        'message'  => (string)($job['message'] ?? ''),
-        'error'    => $status === 'failed' ? (string)($job['message'] ?? 'فشل') : '',
-        'duration' => isset($source['duration']) ? (float)$source['duration'] : null,
-        'window'   => $window,
-        'candidates' => (int)($config['candidates'] ?? 1),
-        'sticker_url' => $sticker,
-        'video_url'   => $video,
-        'wa_url'      => $wa,
-        'voice_url'   => $voice,
-        'files'    => ['sticker' => $sticker, 'video' => $video, 'wa' => $wa, 'voice' => $voice],
-        'outputs'  => $outputs,
-        'page'     => api_abs_url('result.php?id=' . $id),
-        'status_url' => api_abs_url('api.php?id=' . $id),
-        'elapsed'  => isset($job['started']) ? max(0, time() - (int)$job['started']) : 0,
-    ];
-}
-
+// ---------- التوجيه ----------
 $method = strtoupper((string)($_SERVER['REQUEST_METHOD'] ?? 'GET'));
-$jobs   = jobs_repo($config);
+$action = strtolower(trim((string)($_GET['action'] ?? '')));
+$path = trim((string)($_SERVER['PATH_INFO'] ?? ''), '/');
+$segments = $path !== '' ? explode('/', $path) : [];
 
-// ---------------------------------------------------------------- GET: الحالة
-if ($method === 'GET') {
-    $id  = (string)($_GET['id'] ?? $_GET['job'] ?? '');
+if ($action === '' && $segments) {
+    if ($segments[0] === 'health') {
+        $action = 'health';
+    } elseif ($segments[0] === 'jobs') {
+        if (count($segments) === 1) {
+            $action = 'create';
+        } else {
+            $_GET['id'] = $segments[1];
+            $action = $segments[2] ?? 'status';
+            if ($action === 'files' && isset($segments[3])) {
+                $_GET['f'] = $segments[3];
+                $action = 'file';
+            }
+        }
+    }
+}
+if ($action === '') {
+    $action = 'help';
+}
+
+$jobs = jobs_repo($config);
+$id = (string)($_GET['id'] ?? ($_POST['id'] ?? ''));
+
+function api_job(array $config, string $id): array
+{
+    $jobs = jobs_repo($config);
     $job = Jobs::validId($id) ? $jobs->get($id) : null;
     if ($job === null) {
-        json_out(['error' => 'not_found', 'detail' => 'no job with this id'], 404);
+        throw new UserError('الطلب ده مش موجود أو اتمسح.', 404);
     }
-    json_out(api_job_payload($job, $config));
+    return $job;
 }
-
-if ($method !== 'POST') {
-    json_out(['error' => 'method_not_allowed'], 405);
-}
-
-// ---------------------------------------------------------------- POST: مهمة جديدة
-$contentLength = (int)($_SERVER['CONTENT_LENGTH'] ?? 0);
-$postMax = ini_bytes((string)ini_get('post_max_size'));
-if ($contentLength > 0 && $postMax > 0 && $contentLength > $postMax) {
-    json_out(['error' => 'too_large', 'detail' => 'bigger than post_max_size (' . ini_get('post_max_size') . ')'], 413);
-}
-
-$file = null;
-foreach (['video', 'file', 'document'] as $field) {
-    if (isset($_FILES[$field]) && is_array($_FILES[$field])) {
-        $file = $_FILES[$field];
-        break;
-    }
-}
-if ($file === null) {
-    json_out(['error' => 'no_file', 'detail' => 'send the video as multipart field "video"'], 400);
-}
-
-$errorCode = (int)($file['error'] ?? UPLOAD_ERR_NO_FILE);
-if ($errorCode !== UPLOAD_ERR_OK) {
-    json_out(['error' => 'upload_failed', 'detail' => 'php upload error ' . $errorCode], 400);
-}
-
-$size = (int)($file['size'] ?? 0);
-$maxBytes = effective_max_bytes($config);
-if ($size <= 0) {
-    json_out(['error' => 'empty_file'], 400);
-}
-if ($size > $maxBytes) {
-    json_out(['error' => 'too_large', 'detail' => 'max ' . $maxBytes . ' bytes'], 413);
-}
-if (!is_uploaded_file((string)$file['tmp_name'])) {
-    json_out(['error' => 'bad_upload'], 400);
-}
-
-$allowed = ['mp4', 'mov', 'm4v', 'mkv', 'webm', 'avi', '3gp', 'mpg', 'mpeg', 'ts', 'mts'];
-$originalName = (string)($file['name'] ?? 'video.mp4');
-$ext = strtolower(pathinfo($originalName, PATHINFO_EXTENSION));
-if ($ext === '') {
-    $ext = 'mp4';
-}
-if (!in_array($ext, $allowed, true)) {
-    json_out(['error' => 'unsupported_type', 'detail' => 'ext=' . $ext], 415);
-}
-
-$limit = (int)($config['api_jobs_per_hour'] ?? $config['max_jobs_per_hour']);
-if (!rate_limit_hit($config, client_ip(), $limit)) {
-    json_out(['error' => 'rate_limited', 'detail' => 'max ' . $limit . ' jobs per hour'], 429);
-}
-
-if ($jobs->queuedCount() >= (int)$config['max_queued']) {
-    json_out(['error' => 'queue_full', 'detail' => 'try again in a minute'], 503);
-}
-
-$job = $jobs->create([
-    'ip'     => substr(sha1(client_ip()), 0, 12),
-    'source' => [
-        'name'  => mb_substr(basename($originalName), 0, 120),
-        'bytes' => $size,
-        'ext'   => $ext,
-        'via'   => 'api',
-    ],
-]);
-$id  = $job['id'];
-$dir = $jobs->dir($id);
-$destination = $dir . '/source.' . $ext;
-
-if (!move_uploaded_file((string)$file['tmp_name'], $destination)) {
-    $jobs->update($id, ['status' => 'failed', 'message' => 'مش قادر أحفظ الملف على السيرفر.', 'error' => 'move failed']);
-    json_out(['error' => 'storage_failed'], 500);
-}
-@chmod($destination, 0640);
 
 try {
-    $info = probe_upload($config, $destination);
+    switch ($action) {
+        case 'help':
+            json_out([
+                'name' => 'لقطة API',
+                'endpoints' => [
+                    'POST api.php?action=create' => 'ارفع فيديو (multipart, field: video)',
+                    'GET api.php?action=status&id={id}' => 'حالة الطلب',
+                    'POST api.php?action=another&id={id}' => 'لقطة تانية من نفس الفيديو',
+                    'POST api.php?action=start&id={id}&start=1:23' => 'لقطة من وقت معين',
+                    'GET api.php?action=file&id={id}&f={clip|sticker|square|voice}' => 'تحميل الملف',
+                    'GET api.php?action=health' => 'فحص سريع',
+                ],
+                'auth' => $config['api_key'] !== '' ? 'X-Api-Key مطلوب' : 'مفتوح (CLIP_API_KEY مش متظبط)',
+                'limits' => [
+                    'max_upload_bytes' => (int)$config['max_upload_bytes'],
+                    'max_duration_sec' => (int)$config['max_duration_sec'],
+                ],
+                'retention' => [
+                    'source_hours'  => (int)$config['source_keep_hours'],
+                    'outputs_hours' => (int)$config['keep_hours'],
+                ],
+            ]);
+            break;
+
+        case 'health':
+            json_out(['ok' => true, 'time' => date('c')]);
+            break;
+
+        case 'create':
+            if ($method !== 'POST') {
+                throw new UserError('استخدم POST لرفع فيديو.', 405);
+            }
+            $contentLength = (int)($_SERVER['CONTENT_LENGTH'] ?? 0);
+            $postMax = ini_bytes((string)ini_get('post_max_size'));
+            if ($contentLength > 0 && $postMax > 0 && $contentLength > $postMax) {
+                throw new UserError('الملف أكبر من الحد المسموح على السيرفر (' . fmt_bytes($postMax) . ').', 413);
+            }
+            $url = trim((string)($_POST['url'] ?? ''));
+            $hasFile = isset($_FILES['video']) && is_array($_FILES['video'])
+                && (int)($_FILES['video']['error'] ?? UPLOAD_ERR_NO_FILE) !== UPLOAD_ERR_NO_FILE;
+            if (!$hasFile && $url !== '') {
+                $job = clip_create_url_job($config, $url);
+                json_out(clip_job_payload($config, $job), 201);
+            }
+            if (!$hasFile) {
+                throw new UserError('مفيش فيديو في الحقل video ولا لينك في الحقل url.', 400);
+            }
+            $code = (int)($_FILES['video']['error'] ?? UPLOAD_ERR_NO_FILE);
+            if ($code !== UPLOAD_ERR_OK) {
+                throw new UserError(clip_upload_error($code), $code === UPLOAD_ERR_INI_SIZE ? 413 : 400);
+            }
+            if (!is_uploaded_file((string)$_FILES['video']['tmp_name'])) {
+                throw new UserError('الملف مش مرفوع بشكل سليم.', 400);
+            }
+            $job = clip_create_job($config, $_FILES['video']);
+            json_out(clip_job_payload($config, $job), 201);
+            break;
+
+        case 'status':
+            if ($method !== 'GET') {
+                throw new UserError('استخدم GET.', 405);
+            }
+            json_out(clip_job_payload($config, api_job($config, $id)));
+            break;
+
+        case 'another':
+            if ($method !== 'POST') {
+                throw new UserError('استخدم POST.', 405);
+            }
+            $job = clip_job_another($config, $id);
+            json_out(clip_job_payload($config, $job), 202);
+            break;
+
+        case 'start':
+            if ($method !== 'POST') {
+                throw new UserError('استخدم POST.', 405);
+            }
+            $raw = (string)($_POST['start'] ?? ($_GET['start'] ?? ''));
+            $job = clip_job_start($config, $id, $raw);
+            json_out(clip_job_payload($config, $job), 202);
+            break;
+
+        case 'file':
+            $key = (string)($_GET['f'] ?? '');
+            $path = clip_output_path($config, $id, $key);
+            if ($path === null) {
+                throw new UserError('الملف مش موجود أو اتمسح.', 404);
+            }
+            $map = clip_output_map();
+            clip_stream_file($path, $map[$key]['type'], $map[$key]['file'], isset($_GET['download']));
+            exit;
+
+        default:
+            throw new UserError('عملية غير معروفة: ' . $action, 404);
+    }
+} catch (UserError $e) {
+    json_out(['error' => $e->getMessage(), 'id' => $id !== '' ? $id : null], $e->status);
 } catch (\Throwable $e) {
-    $jobs->update($id, ['status' => 'failed', 'message' => 'الملف مش فيديو مقروء.', 'error' => $e->getMessage()]);
-    json_out(['error' => 'not_video', 'detail' => $e->getMessage()], 415);
+    error_log('api: ' . $e->getMessage());
+    json_out(['error' => 'حصلت مشكلة في السيرفر.', 'detail' => $e->getMessage()], 500);
 }
-
-$duration = (float)($info['duration'] ?? 0);
-if ($duration <= 0) {
-    $jobs->update($id, ['status' => 'failed', 'message' => 'مش قادر أقرا طول الفيديو.', 'error' => 'no duration']);
-    json_out(['error' => 'not_video', 'detail' => 'no duration'], 415);
-}
-if ($duration > (float)$config['max_duration_sec']) {
-    $jobs->update($id, ['status' => 'failed', 'message' => 'الفيديو طويل أوي.', 'error' => 'duration ' . $duration]);
-    json_out(['error' => 'too_long', 'detail' => 'max ' . (int)$config['max_duration_sec'] . ' seconds'], 413);
-}
-if ($duration < (float)$config['min_duration_sec']) {
-    $jobs->update($id, ['status' => 'failed', 'message' => 'الفيديو قصير أوي.', 'error' => 'duration ' . $duration]);
-    json_out(['error' => 'too_short'], 400);
-}
-
-$jobs->update($id, [
-    'source' => array_merge((array)$job['source'], [
-        'duration' => round($duration, 2),
-        'width'    => $info['width'],
-        'height'   => $info['height'],
-        'vcodec'   => $info['vcodec'],
-        'audio'    => $info['audio'],
-    ]),
-    'message' => 'في الطابور',
-]);
-$jobs->log($id, 'queued', 'اترفع من الـ API · ' . fmt_bytes($size) . ' · ' . fmt_clock($duration));
-
-$jobs->enqueue($id);
-spawn_worker($config);
-
-json_out([
-    'id'         => $id,
-    'status'     => 'queued',
-    'status_url' => api_abs_url('api.php?id=' . $id),
-    'message'    => 'في الطابور',
-], 202);

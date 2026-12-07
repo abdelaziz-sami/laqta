@@ -29,12 +29,13 @@ $status = (string)($job['status'] ?? 'queued');
 $link = url('job.php?id=' . $id);
 
 $stageOrder = [
-    'analyze' => 'بختار أقوى لقطة',
-    'cut'     => 'بقص اللقطة',
-    'sticker' => 'بعمل الستيكر',
-    'clip'    => 'بعمل الكليب الرأسي',
-    'square'  => 'بعمل نسخة الواتساب',
-    'voice'   => 'بجهز الصوت',
+    'download' => 'بنزّل الفيديو من اللينك',
+    'analyze'  => 'بختار أقوى لقطة',
+    'cut'      => 'بقص اللقطة',
+    'sticker'  => 'بعمل الستيكر',
+    'clip'     => 'بعمل الكليب الرأسي',
+    'square'   => 'بعمل نسخة الواتساب',
+    'voice'    => 'بجهز الصوت',
 ];
 $stageIndex = array_search($stage, array_keys($stageOrder), true);
 if ($stageIndex === false) {
