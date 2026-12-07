@@ -486,9 +486,15 @@ function clip_yt_maybe_refresh(array $config, $jobs): void
         }
     }
     // لسه محتاجين بروكسيهات؟ نشتغل كل شوية. وإلا نكتفي بالتحديث الدوري.
-    $interval = $fresh < (int)$config['proxy_pool_target']
-        ? (int)$config['proxy_slice_minutes'] * 60
-        : (int)$config['proxy_refresh_minutes'] * 60;
+    if ($fresh === 0) {
+        // المخزن فاضي (أول تشغيل، أو الحاوية اتعملت من جديد والقرص مؤقت):
+        // دفعات ورا بعض من غير استنى، عشان نلحق نملأه بسرعة.
+        $interval = 0;
+    } elseif ($fresh < (int)$config['proxy_pool_target']) {
+        $interval = (int)$config['proxy_slice_minutes'] * 60;
+    } else {
+        $interval = (int)$config['proxy_refresh_minutes'] * 60;
+    }
     if ($age < $interval) {
         return;
     }
