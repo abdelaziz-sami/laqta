@@ -35,6 +35,9 @@ foreach ($args as $arg) {
 
 $jobs = jobs_repo($config);
 
+// ننضف مخلفات yt-dlp من أول ما نصحى (مهم بعد إعادة تشغيل الحاوية)
+clip_yt_tmp_sweep($config);
+
 // قفل العامل الواحد
 $lockPath = rtrim((string)$config['storage'], '/') . '/worker.lock';
 $lock = @fopen($lockPath, 'c');
@@ -338,6 +341,7 @@ while (true) {
     if ($id === null) {
         $jobs->purge((int)$config['keep_hours'] * 3600, (int)$config['source_keep_hours'] * 3600);
         // يوتيوب شغال؟ نحدّث مخزن البروكسيهات في وقت الفراغ (بيوقف لو دخل شغل)
+        clip_yt_tmp_sweep($config);
         if (clip_yt_enabled($config)) {
             clip_yt_maybe_refresh($config, $jobs);
         }

@@ -69,6 +69,16 @@ if (clip_yt_enabled($config)) {
         $poolValue,
         'العامل بيحدّث المخزن لوحده كل ' . (int)$config['proxy_refresh_minutes'] . ' دقيقة. لو فضل فاضي، القوائم العامة مش نافعة دلوقتي — جرّب تاني بعد شوية.'
     );
+    $free = clip_yt_free_bytes($config);
+    $add(
+        'مساحة فاضية',
+        $free > (int)$config['youtube_min_free_bytes'],
+        round($free / 1048576) . ' ميجا',
+        'الكنّاس بيمسح مخلفات yt-dlp المؤقتة تلقائيًا. لو فضلت المساحة قليلة، التنزيل بيتوقف بأمان والموقع بيفضل شغال.'
+    );
+    $leftovers = count(@glob(rtrim((string)$config['storage'], '/') . '/tmp/ytdlp-*') ?: [])
+        + count(@glob(rtrim(sys_get_temp_dir(), '/') . '/_MEI*') ?: []);
+    $add('مخلفات مؤقتة', $leftovers === 0, $leftovers . ' مجلد', 'بتتمسح تلقائيًا بعد ' . round((int)$config['yt_tmp_max_age'] / 60) . ' دقايق.');
 } else {
     $add('لينكات يوتيوب', true, 'مقفولة (CLIP_YOUTUBE مش متظبط)', 'شغّلها بمتغير البيئة CLIP_YOUTUBE=true.');
 }

@@ -10,7 +10,8 @@ sed -i "s/<VirtualHost \*:80>/<VirtualHost *:${PORT}>/" /etc/apache2/sites-avail
 
 # مجلدات التخزين (القرص مؤقت على Render، فبنعيد إنشاءها مع كل تشغيل)
 mkdir -p /var/www/html/storage/jobs /var/www/html/storage/queue \
-         /var/www/html/storage/running /var/www/html/storage/logs /var/www/html/storage/limits
+         /var/www/html/storage/running /var/www/html/storage/logs /var/www/html/storage/limits \
+         /var/www/html/storage/tmp
 chown -R www-data:www-data /var/www/html/storage
 
 # عامل الخلفية: بياخد مهمة من الطابور وينفذها، ويرجع ينام.

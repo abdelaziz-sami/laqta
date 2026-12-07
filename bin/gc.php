@@ -30,4 +30,8 @@ foreach (@scandir($limits) ?: [] as $name) {
     }
 }
 
+// مخلفات yt-dlp المؤقتة (بتتراكم لو العملية اتقتلت)
+$sweep = clip_yt_tmp_sweep($config, 300);
+
 echo 'تمسح ' . $removed . " مهمة قديمة.\n";
+echo 'تمسح ' . $sweep['removed'] . ' مجلد مؤقت (' . round($sweep['freed'] / 1048576) . " ميجا).\n";

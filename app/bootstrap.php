@@ -76,7 +76,7 @@ require __DIR__ . '/actions.php';
 
 // مجلدات التخزين
 $storage = rtrim((string)$config['storage'], '/');
-foreach (['jobs', 'queue', 'running', 'logs', 'limits'] as $dir) {
+foreach (['jobs', 'queue', 'running', 'logs', 'limits', 'tmp'] as $dir) {
     $path = $storage . '/' . $dir;
     if (!is_dir($path)) {
         @mkdir($path, 0775, true);

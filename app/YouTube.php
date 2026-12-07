@@ -13,6 +13,167 @@ use Clip\UserError;
  * كل حاجة هنا متوقفة على مفتاح الإعدادات CLIP_YOUTUBE (افتراضيًا مقفول).
  */
 
+/* ======================= مجلد مؤقت آمن ======================= */
+/*
+ * yt-dlp اللي في الصورة نسخة PyInstaller (ملف واحد). كل تشغيل بيفك نفسه
+ * في مجلد مؤقت جوّه TMPDIR حجمه حوالي 85 ميجا، وبينضفه لو خرج طبيعي.
+ * لو العملية اتقتلت (مهلة، أو دفعة اتلغت) المجلد بيفضل مكانه للأبد.
+ * على استضافة بقرص 2 جيجا، 25 عملية مقفولة في دفعة واحدة = 2 جيجا
+ * ووقتها الحاوية بتموت. عشان كده:
+ *   1. كل عملية ليها مجلد مؤقت خاص جوّه storage/tmp (مش /tmp العام).
+ *   2. بنمسح المجلد بعد كل عملية، سواء خرجت طبيعية أو اتقتلت.
+ *   3. في كنّاس بيمسح أي بقايا قديمة في storage/tmp وفي /tmp (_MEI*).
+ *   4. مفيش دفعة بتشتغل لو المساحة الحرة أقل من الحد.
+ */
+
+/** جذر المجلدات المؤقتة */
+function clip_yt_tmp_root(array $config): string
+{
+    $root = rtrim((string)$config['storage'], '/') . '/tmp';
+    if (!is_dir($root)) {
+        @mkdir($root, 0775, true);
+    }
+    return $root;
+}
+
+/** مجلد مؤقت جديد لعملية واحدة */
+function clip_yt_tmp_new(array $config): string
+{
+    $dir = clip_yt_tmp_root($config) . '/ytdlp-' . getmypid() . '-' . bin2hex(random_bytes(4));
+    @mkdir($dir, 0775, true);
+    return $dir;
+}
+
+/** مسح مجلد بكل اللي جوّه (من غير shell) */
+function clip_yt_rmtree(string $dir): void
+{
+    if ($dir === '' || !is_dir($dir) || is_link($dir)) {
+        return;
+    }
+    foreach (@scandir($dir) ?: [] as $item) {
+        if ($item === '.' || $item === '..') {
+            continue;
+        }
+        $path = $dir . '/' . $item;
+        if (is_dir($path) && !is_link($path)) {
+            clip_yt_rmtree($path);
+        } else {
+            @unlink($path);
+        }
+    }
+    @rmdir($dir);
+}
+
+/** بنلف أمر yt-dlp بمجلد مؤقت خاص. بيرجع [الأمر, المجلد] */
+function clip_yt_wrap(array $config, array $cmd): array
+{
+    $tmp = clip_yt_tmp_new($config);
+    $wrapped = array_merge([
+        'env',
+        'TMPDIR=' . $tmp,
+        'HOME=' . $tmp,
+        'PYTHONPYCACHEPREFIX=' . $tmp,
+    ], $cmd);
+    return [$wrapped, $tmp];
+}
+
+/** قتل عملية: بلطف الأول، وبعدين بالقوة */
+function clip_yt_kill($proc): void
+{
+    if (!is_resource($proc)) {
+        return;
+    }
+    @proc_terminate($proc, 15);   // SIGTERM: PyInstaller بينضف وراه
+    for ($i = 0; $i < 6; $i++) {
+        usleep(50000);
+        $st = @proc_get_status($proc);
+        if ($st === false || empty($st['running'])) {
+            return;
+        }
+    }
+    @proc_terminate($proc, 9);
+}
+
+/** المساحة الحرة على قرص التخزين */
+function clip_yt_free_bytes(array $config): int
+{
+    $free = @disk_free_space(rtrim((string)$config['storage'], '/'));
+    return $free === false ? PHP_INT_MAX : (int)$free;
+}
+
+/** حجم مجلد (بالتقدير السريع) */
+function clip_yt_dir_size(string $dir): int
+{
+    $total = 0;
+    foreach (@scandir($dir) ?: [] as $item) {
+        if ($item === '.' || $item === '..') {
+            continue;
+        }
+        $path = $dir . '/' . $item;
+        if (is_dir($path)) {
+            $total += clip_yt_dir_size($path);
+        } else {
+            $total += (int)@filesize($path);
+        }
+    }
+    return $total;
+}
+
+/**
+ * الكنّاس: بيمسح مخلفات yt-dlp القديمة.
+ * آمن إنه يتنادى كتير: عمليتين scandir بس.
+ */
+function clip_yt_tmp_sweep(array $config, ?int $maxAge = null): array
+{
+    $age = $maxAge ?? (int)($config['yt_tmp_max_age'] ?? 600);
+    $cut = time() - max(60, $age);
+    $removed = 0;
+    $freed = 0;
+
+    // 1) مجلداتنا المؤقتة
+    $root = clip_yt_tmp_root($config);
+    foreach (@glob($root . '/ytdlp-*') ?: [] as $dir) {
+        if (!is_dir($dir)) {
+            continue;
+        }
+        if (@filemtime($dir) > $cut) {
+            continue;   // ممكن تكون عملية شغالة دلوقتي
+        }
+        $freed += clip_yt_dir_size($dir);
+        clip_yt_rmtree($dir);
+        $removed++;
+    }
+
+    // 2) مخلفات PyInstaller في /tmp العام (_MEIxxxx)
+    $sys = rtrim(sys_get_temp_dir(), '/');
+    if ($sys !== '' && is_dir($sys)) {
+        foreach (@glob($sys . '/_MEI*') ?: [] as $dir) {
+            if (!is_dir($dir) || is_link($dir)) {
+                continue;
+            }
+            if (@filemtime($dir) > $cut) {
+                continue;
+            }
+            $freed += clip_yt_dir_size($dir);
+            clip_yt_rmtree($dir);
+            $removed++;
+        }
+    }
+
+    return ['removed' => $removed, 'freed' => $freed, 'free' => clip_yt_free_bytes($config)];
+}
+
+/** في مكان كفاية للشغل؟ لو لأ، بننضف بسرعة ونسأل تاني */
+function clip_yt_disk_ok(array $config): bool
+{
+    $min = (int)($config['youtube_min_free_bytes'] ?? 600 * 1024 * 1024);
+    if (clip_yt_free_bytes($config) > $min) {
+        return true;
+    }
+    clip_yt_tmp_sweep($config, 60);
+    return clip_yt_free_bytes($config) > $min;
+}
+
 /** المفتاح شغال؟ */
 function clip_yt_enabled(array $config): bool
 {
@@ -226,6 +387,17 @@ function clip_proxy_pool_refresh(array $config, ?callable $stop = null, ?callabl
     $started = microtime(true);
     $log = $log ?? static function (string $m): void {};
     $target = (int)$config['proxy_pool_target'];
+
+    // قبل أي حاجة: ننضف مخلفات yt-dlp ونتأكد إن في مساحة
+    $sweep = clip_yt_tmp_sweep($config);
+    if ($sweep['removed'] > 0) {
+        $log('اتمسح ' . $sweep['removed'] . ' مجلد مؤقت (' . round($sweep['freed'] / 1048576) . ' ميجا)');
+    }
+    if (!clip_yt_disk_ok($config)) {
+        $log('مساحة القرص قليلة (' . round($sweep['free'] / 1048576) . ' ميجا) — الدفعة اتأجلت');
+        return ['candidates' => 0, 'reachable' => 0, 'good' => count(clip_proxy_pool_state($config)['proxies']), 'seconds' => 0, 'done' => true, 'low_disk' => true];
+    }
+
     $pool = clip_proxy_pool_state($config);
     $cutoff = time() - (int)$config['proxy_max_age_minutes'] * 60;
 
@@ -385,12 +557,14 @@ function clip_ytdlp_probe_pool(
             '--socket-timeout', '12', '--retries', '0', '--no-cache-dir',
             '--simulate', '--get-url', '-f', (string)$config['youtube_format'], $url,
         ];
-        $proc = @proc_open($cmd, [
+        [$wrapped, $tmp] = clip_yt_wrap($config, $cmd);
+        $proc = @proc_open($wrapped, [
             0 => ['file', '/dev/null', 'r'],
             1 => ['pipe', 'w'],
             2 => ['pipe', 'w'],
         ], $pipes);
         if (!is_resource($proc)) {
+            clip_yt_rmtree($tmp);
             return;
         }
         stream_set_blocking($pipes[1], false);
@@ -401,6 +575,7 @@ function clip_ytdlp_probe_pool(
             'proxy' => $proxy,
             'start' => microtime(true),
             'out'   => '',
+            'tmp'   => $tmp,
         ];
     };
 
@@ -436,7 +611,7 @@ function clip_ytdlp_probe_pool(
                 continue;
             }
             if ($status !== false && !empty($status['running'])) {
-                @proc_terminate($item['proc'], 9);
+                clip_yt_kill($item['proc']);
             }
             foreach ([1, 2] as $fd) {
                 if (is_resource($item['pipes'][$fd])) {
@@ -445,6 +620,8 @@ function clip_ytdlp_probe_pool(
             }
             $code = $expired ? -1 : (int)($status['exitcode'] ?? -1);
             @proc_close($item['proc']);
+            // المجلد المؤقت بتاع العملية دي بيتمسح دايمًا
+            clip_yt_rmtree((string)($item['tmp'] ?? ''));
             unset($running[$key]);
 
             if ($code === 0 && trim($item['out']) !== '') {
@@ -460,13 +637,14 @@ function clip_ytdlp_probe_pool(
 
     // قفل أي عملية لسه شغالة
     foreach ($running as $item) {
-        @proc_terminate($item['proc'], 9);
+        clip_yt_kill($item['proc']);
         foreach ([1, 2] as $fd) {
             if (is_resource($item['pipes'][$fd])) {
                 @fclose($item['pipes'][$fd]);
             }
         }
         @proc_close($item['proc']);
+        clip_yt_rmtree((string)($item['tmp'] ?? ''));
     }
 }
 
@@ -611,6 +789,12 @@ function clip_yt_download(string $url, string $dir, array $config, ?callable $on
         throw new UserError('أداة تنزيل يوتيوب مش موجودة على السيرفر.', 500);
     }
 
+    // مساحة: ننضف الأول، ولو لسه قليلة مننزّلش خالص
+    clip_yt_tmp_sweep($config);
+    if (!clip_yt_disk_ok($config)) {
+        throw new UserError('السيرفر مش فاضي مكان كفاية دلوقتي. جرب تاني بعد شوية أو ارفع الفيديو.', 503);
+    }
+
     $proxies = clip_proxy_pool_pick($config, (int)$config['proxy_tries']);
     if (!$proxies) {
         // مخزن فاضي أو قديم: نحدّثه مرة واحدة قبل ما نستسلم
@@ -684,7 +868,9 @@ function clip_yt_attempt(string $bin, string $url, string $dir, array $config, s
 
     $timeout = (int)($config['timeouts']['youtube'] ?? 240);
     $lastPercent = -1.0;
-    $result = clip_run_process($cmd, $timeout, static function (string $line) use ($onProgress, &$lastPercent): void {
+    [$cmd, $tmp] = clip_yt_wrap($config, $cmd);
+    try {
+        $result = clip_run_process($cmd, $timeout, static function (string $line) use ($onProgress, &$lastPercent): void {
         if ($onProgress && preg_match('/\[download\]\s+(\d+(?:\.\d+)?)%/', $line, $m)) {
             $pct = (float)$m[1] / 100;
             if ($pct - $lastPercent >= 0.01) {
@@ -692,7 +878,11 @@ function clip_yt_attempt(string $bin, string $url, string $dir, array $config, s
                 $onProgress(0.1 + 0.85 * min(1.0, $pct));
             }
         }
-    });
+        });
+    } finally {
+        // مجلد yt-dlp المؤقت بيتمسح مهما حصل
+        clip_yt_rmtree($tmp);
+    }
 
     if ($result['code'] !== 0) {
         $tail = trim(mb_substr($result['stderr'] !== '' ? $result['stderr'] : $result['stdout'], -300));
@@ -808,7 +998,18 @@ function clip_run_process(array $cmd, int $timeout, ?callable $onLine): array
         if (microtime(true) > $deadline) {
             $timedOut = true;
             if ($pid > 0 && function_exists('posix_kill')) {
-                @posix_kill(-$pid, 9); // مجموعة العملية كلها
+                @posix_kill(-$pid, 15); // بلطف الأول عشان ينضف وراه
+            }
+            @proc_terminate($proc, 15);
+            for ($grace = 0; $grace < 10; $grace++) {
+                usleep(50000);
+                $check = @proc_get_status($proc);
+                if ($check === false || empty($check['running'])) {
+                    break;
+                }
+            }
+            if ($pid > 0 && function_exists('posix_kill')) {
+                @posix_kill(-$pid, 9);
                 @posix_kill($pid, 9);
             }
             @proc_terminate($proc, 9);

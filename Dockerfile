@@ -30,6 +30,7 @@ RUN a2enmod rewrite headers
 COPY . /var/www/html
 RUN mkdir -p /var/www/html/storage/jobs /var/www/html/storage/queue \
              /var/www/html/storage/running /var/www/html/storage/logs /var/www/html/storage/limits \
+             /var/www/html/storage/tmp \
     && chown -R www-data:www-data /var/www/html/storage \
     && chmod +x /var/www/html/bin/worker.php /var/www/html/bin/gc.php
 
