@@ -56,6 +56,37 @@ return [
     // جرّب تشغيل العامل من نفس الطلب (exec). لو الدالة مقفولة، استخدم cron.
     'spawn'             => true,
 
+    // ---------- يوتيوب (المفتاح) ----------
+    // CLIP_YOUTUBE=1 بيشغّل استقبال لينكات يوتيوب/تيك توك عن طريق yt-dlp + بروكسي.
+    // وهو مقفول افتراضيًا: مع القفل، اللينكات دي بترجع نفس رسالة الرفض القديمة،
+    // ومفيش تحديث لبروكسيهات ولا تشغيل لـ yt-dlp. المفتاح ده هو الفرق الوحيد.
+    'youtube'        => filter_var(getenv('CLIP_YOUTUBE') ?: '0', FILTER_VALIDATE_BOOLEAN),
+    'ytdlp'          => getenv('CLIP_YTDLP') ?: 'yt-dlp',
+    // أقصى 480p عشان الحجم والوقت على السيرفر المجاني، وآخر بديل بياخد أي حاجة
+    // بدل ما يفشل: يوتيوب ساعات بيرد بقائمة صيغ مختصرة.
+    'youtube_format' => 'bv*[height<=480]+ba/b[height<=480]/bv*+ba/b',
+    // أقصى حجم للفيديو اللي بيتنزّل من يوتيوب (بيتحط لـ yt-dlp كـ --max-filesize)
+    'youtube_max_bytes' => 60 * 1024 * 1024,
+
+    // مخزن البروكسيهات: بيتجاب من قوائم عامة، وكل بروكسي بيتثبت إنه فعلاً
+    // بيجيب لينك ستريم من يوتيوب قبل ما يدخل المخزن. الهدف 10–30 بروكسي.
+    'proxy_sources' => [
+        'https://raw.githubusercontent.com/TheSpeedX/PROXY-List/master/http.txt',
+        'https://raw.githubusercontent.com/monosans/proxy-list/main/proxies/http.txt',
+        'https://raw.githubusercontent.com/proxifly/free-proxy-list/main/proxies/protocols/http/data.txt',
+        'https://api.proxyscrape.com/v4/free-proxy-list/get?request=display_proxies&protocol=http&proxy_format=ipport&format=text',
+    ],
+    'proxy_pool_target'     => 20,   // عدد البروكسيهات الشغالة اللي بنحتفظ بيهم (10–30)
+    'proxy_probe_limit'     => 200,  // أقصى عدد مرشحين بنفحصهم في التحديث الواحد
+    'proxy_concurrency'     => 4,    // كام بروكسي بنجربهم في نفس الوقت
+    'proxy_tries'           => 5,    // كام بروكسي بنجربهم للمهمة الواحدة
+    'proxy_max_age_minutes' => 45,   // البروكسي اللي عدّى عليه ده من غير نجاح بيتشال
+    'proxy_refresh_minutes' => 20,   // كل قد إيه العامل بيحدّث المخزن (15–30)
+    'proxy_refresh_budget'  => 150,  // أقصى ثواني للتحديث الواحد
+    'proxy_tcp_timeout'     => 4,    // مهلة فحص الوصول ليوتيوب
+    'proxy_ytdlp_timeout'   => 30,   // مهلة تجربة yt-dlp على بروكسي واحد
+    'proxy_probe_url'       => 'https://www.youtube.com/watch?v=aqz-KE-bpKQ',
+
     // مهلة كل مرحلة بالثواني
     'timeouts' => [
         'probe'    => 30,
@@ -66,6 +97,7 @@ return [
         'square'   => 300,
         'voice'    => 180,
         'download' => 180,
+        'youtube'  => 240,
     ],
 
     // عرض التوقيت

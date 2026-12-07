@@ -98,16 +98,41 @@ function run_job(Jobs $jobs, array $config, string $id, array $stages): void
     try {
         // 1) نجيب الملف: مرفوع خلاص، أو بيتنزّل من لينك
         $kind = (string)($job['source']['kind'] ?? 'upload');
-        if ($kind === 'url') {
+        // الفيديو اللي اتنزّل قبل كده لسه موجود؟ (لقطة تانية) — مش بنعيد التنزيل
+        $kept = [];
+        foreach (glob($dir . '/source.*') ?: [] as $candidateFile) {
+            if (!preg_match('/\.(part|ytdl|title|download)$/', $candidateFile)) {
+                $kept[] = $candidateFile;
+            }
+        }
+        if (($kind === 'url' || $kind === 'youtube') && $kept) {
+            $source = $kept[0];
+            $jobs->log($id, 'source', 'الفيديو موجود من الأول، مش بنعيد التنزيل');
+            $progress('probe', 0.0);
+            $kind = 'kept';
+        }
+        if ($kind === 'url' || $kind === 'youtube') {
             $progress('download', 0.0);
-            $got = clip_download(
-                (string)($job['source']['url'] ?? ''),
-                $dir,
-                $config,
-                static function (float $f) use ($progress): void {
-                    $progress('download', $f);
-                }
-            );
+            if ($kind === 'youtube') {
+                // يوتيوب: yt-dlp من خلال بروكسي من المخزن (شوف app/YouTube.php)
+                $got = clip_yt_download(
+                    (string)($job['source']['url'] ?? ''),
+                    $dir,
+                    $config,
+                    static function (float $f) use ($progress): void {
+                        $progress('download', $f, 'بنزّل من يوتيوب (بيمر من بروكسي، ممكن ياخد وقت)');
+                    }
+                );
+            } else {
+                $got = clip_download(
+                    (string)($job['source']['url'] ?? ''),
+                    $dir,
+                    $config,
+                    static function (float $f) use ($progress): void {
+                        $progress('download', $f);
+                    }
+                );
+            }
             $source = $got['path'];
             $jobs->update($id, ['source' => array_merge((array)($job['source'] ?? []), [
                 'name'  => $got['name'],
@@ -116,7 +141,7 @@ function run_job(Jobs $jobs, array $config, string $id, array $stages): void
             ])]);
             $job = $jobs->get($id) ?? $job;
         } else {
-            $sources = glob($dir . '/source.*') ?: [];
+            $sources = $kept ?: (glob($dir . '/source.*') ?: []);
             if (!$sources) {
                 throw new UserError('الفيديو الأصلي مش موجود على السيرفر.', 410);
             }
@@ -312,6 +337,10 @@ while (true) {
     $id = $jobs->claimNext();
     if ($id === null) {
         $jobs->purge((int)$config['keep_hours'] * 3600, (int)$config['source_keep_hours'] * 3600);
+        // يوتيوب شغال؟ نحدّث مخزن البروكسيهات في وقت الفراغ (بيوقف لو دخل شغل)
+        if (clip_yt_enabled($config)) {
+            clip_yt_maybe_refresh($config, $jobs);
+        }
         if ($once) {
             break;
         }

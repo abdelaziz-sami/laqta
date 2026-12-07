@@ -122,12 +122,25 @@ function clip_create_job(array $config, array $file): array
 function clip_create_url_job(array $config, string $url): array
 {
     $url = trim($url);
-    $reason = clip_download_reject_reason($url);
-    if ($reason !== null) {
-        throw new UserError($reason, 400);
+
+    // لينك يوتيوب/تيك توك: بيشتغل بس لما المفتاح CLIP_YOUTUBE يكون شغال.
+    // وهو مقفول، بيمشي على نفس الرفض القديم بالظبط (رسالة عربية من غير تنزيل).
+    $page = clip_yt_enabled($config) && clip_yt_is_page_url($url);
+    if ($page) {
+        if (!preg_match('~^https?://~i', $url)) {
+            throw new UserError('اللينك لازم يبدأ بـ http:// أو https://', 400);
+        }
+        if (strlen($url) > 2000) {
+            throw new UserError('اللينك طويل أوي.', 400);
+        }
+    } else {
+        $reason = clip_download_reject_reason($url);
+        if ($reason !== null) {
+            throw new UserError($reason, 400);
+        }
+        // فحص العنوان بدري عشان الخطأ يظهر فورًا بدل ما يستنى العامل
+        clip_download_check_host($url);
     }
-    // فحص العنوان بدري عشان الخطأ يظهر فورًا بدل ما يستنى العامل
-    clip_download_check_host($url);
     if (!rate_limit_hit($config, client_ip(), (int)$config['max_jobs_per_hour'])) {
         throw new UserError('عملت طلبات كتير في وقت قصير. استنى شوية وجرب تاني.', 429);
     }
@@ -141,9 +154,9 @@ function clip_create_url_job(array $config, string $url): array
     $job = $jobs->create([
         'ip'     => substr(sha1(client_ip()), 0, 12),
         'source' => [
-            'kind'  => 'url',
+            'kind'  => $page ? 'youtube' : 'url',
             'url'   => $url,
-            'name'  => mb_substr($host, 0, 120),
+            'name'  => $page ? 'يوتيوب' : mb_substr($host, 0, 120),
             'bytes' => 0,
             'ext'   => '',
         ],

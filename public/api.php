@@ -95,6 +95,12 @@ try {
                     'source_hours'  => (int)$config['source_keep_hours'],
                     'outputs_hours' => (int)$config['keep_hours'],
                 ],
+                'youtube' => [
+                    'enabled' => clip_yt_enabled($config),
+                    'note'    => clip_yt_enabled($config)
+                        ? 'نفس POST api.php?action=create بحقل url مع لينك يوتيوب/تيك توك. التنزيل بيمر من بروكسي، فالمهمة بتاخد وقت أطول.'
+                        : 'مقفول (CLIP_YOUTUBE مش متظبط)؛ لينكات الصفحات بترجع 400.',
+                ],
             ]);
             break;
 

@@ -54,6 +54,25 @@ if ($ffmpegPath !== null) {
 // cURL (لتحميل اللينكات)
 $add('إضافة cURL', function_exists('curl_init'), function_exists('curl_init') ? 'متاحة' : 'مش موجودة', 'الطلب من لينك محتاج cURL؛ الرفع شغال من غيره.');
 
+// يوتيوب (اختياري، بيتشغّل بمفتاح CLIP_YOUTUBE)
+if (clip_yt_enabled($config)) {
+    $ytBin = clip_yt_bin($config);
+    $add('yt-dlp', $ytBin !== null, $ytBin ?? 'مش موجود', 'ثبّت yt-dlp أو حدد مساره في CLIP_YTDLP.');
+    $stats = clip_proxy_pool_stats($config);
+    $poolValue = $stats['fresh'] . ' بروكسي شغال من ' . $stats['total'];
+    if ($stats['age_min'] !== null) {
+        $poolValue .= ' · آخر تحديث قبل ' . $stats['age_min'] . ' دقيقة';
+    }
+    $add(
+        'بروكسيهات يوتيوب',
+        $stats['fresh'] >= 10,
+        $poolValue,
+        'العامل بيحدّث المخزن لوحده كل ' . (int)$config['proxy_refresh_minutes'] . ' دقيقة. لو فضل فاضي، القوائم العامة مش نافعة دلوقتي — جرّب تاني بعد شوية.'
+    );
+} else {
+    $add('لينكات يوتيوب', true, 'مقفولة (CLIP_YOUTUBE مش متظبط)', 'شغّلها بمتغير البيئة CLIP_YOUTUBE=true.');
+}
+
 // التخزين
 $storage = rtrim((string)$config['storage'], '/');
 $add('مجلد التخزين', is_dir($storage) && is_writable($storage), $storage, 'اعمل المجلد وخليه قابل للكتابة للمستخدم اللي بيشغل الموقع.');

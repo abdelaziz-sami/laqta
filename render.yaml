@@ -15,3 +15,7 @@ services:
         value: "120"
       - key: CLIP_KEEP_HOURS
         value: "2"
+      # لينكات يوتيوب/تيك توك: مقفولة افتراضيًا. شيل علامة # عشان تشغّلها،
+      # أو ضيف المتغير CLIP_YOUTUBE=true من لوحة Render.
+      # - key: CLIP_YOUTUBE
+      #   value: "true"

@@ -37,6 +37,21 @@ foreach ([
     }
 }
 
+// إعدادات مخزن البروكسيهات (يوتيوب) من البيئة
+foreach ([
+    'CLIP_PROXY_TARGET'      => 'proxy_pool_target',
+    'CLIP_PROXY_TRIES'       => 'proxy_tries',
+    'CLIP_PROXY_BUDGET'      => 'proxy_refresh_budget',
+    'CLIP_PROXY_REFRESH'     => 'proxy_refresh_minutes',
+    'CLIP_PROXY_PROBE_LIMIT' => 'proxy_probe_limit',
+    'CLIP_PROXY_CONCURRENCY' => 'proxy_concurrency',
+] as $envName => $key) {
+    $v = getenv($envName);
+    if ($v !== false && $v !== '' && (int)$v > 0) {
+        $config[$key] = (int)$v;
+    }
+}
+
 $config['root']   = $root;
 $config['is_cli'] = PHP_SAPI === 'cli';
 
@@ -53,6 +68,7 @@ spl_autoload_register(static function (string $class) use ($root): void {
 
 require __DIR__ . '/helpers.php';
 require __DIR__ . '/Downloader.php';
+require __DIR__ . '/YouTube.php';
 require __DIR__ . '/actions.php';
 
 // مجلدات التخزين

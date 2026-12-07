@@ -7,8 +7,17 @@ ENV DEBIAN_FRONTEND=noninteractive
 
 # ffmpeg من دبيان بييجي مع libx264 و libvpx-vp9 و libopus و aac
 RUN apt-get update \
-    && apt-get install -y --no-install-recommends ffmpeg yt-dlp \
+    && apt-get install -y --no-install-recommends ffmpeg curl ca-certificates \
     && rm -rf /var/lib/apt/lists/*
+
+# yt-dlp (لينكات يوتيوب/تيك توك، بيتشغّل بمفتاح CLIP_YOUTUBE).
+# النسخة الثابتة بتشتغل لوحدها من غير python. لو التحميل فشل وقت البناء
+# الصورة بتتبني عادي، وcheck.php هيقولك إن yt-dlp ناقص.
+RUN curl -fsSL https://github.com/yt-dlp/yt-dlp/releases/latest/download/yt-dlp_linux \
+        -o /usr/local/bin/yt-dlp \
+    && chmod +x /usr/local/bin/yt-dlp \
+    && /usr/local/bin/yt-dlp --version \
+    || echo "yt-dlp not installed at build time"
 
 # إعدادات PHP (حدود الرفع والذاكرة والوقت)
 COPY docker/php.ini /usr/local/etc/php/conf.d/zz-clip.ini
