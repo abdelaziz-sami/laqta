@@ -7,7 +7,7 @@ ENV DEBIAN_FRONTEND=noninteractive
 
 # ffmpeg من دبيان بييجي مع libx264 و libvpx-vp9 و libopus و aac
 RUN apt-get update \
-    && apt-get install -y --no-install-recommends ffmpeg yt-dlp python3 python3-requests supervisor \
+    && apt-get install -y --no-install-recommends ffmpeg yt-dlp \
     && rm -rf /var/lib/apt/lists/*
 
 # إعدادات PHP (حدود الرفع والذاكرة والوقت)
@@ -21,13 +21,8 @@ RUN a2enmod rewrite headers
 COPY . /var/www/html
 RUN mkdir -p /var/www/html/storage/jobs /var/www/html/storage/queue \
              /var/www/html/storage/running /var/www/html/storage/logs /var/www/html/storage/limits \
-             /var/www/html/storage/bot \
     && chown -R www-data:www-data /var/www/html/storage \
     && chmod +x /var/www/html/bin/worker.php /var/www/html/bin/gc.php
-
-# بوت تيليجرام بيشتغل جوه نفس الحاوية (Python + requests بس)
-COPY bot /var/www/html/bot
-COPY docker/supervisord.conf /etc/supervisor/conf.d/laqta.conf
 
 COPY docker/entrypoint.sh /usr/local/bin/entrypoint.sh
 RUN chmod +x /usr/local/bin/entrypoint.sh
