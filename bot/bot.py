@@ -19,7 +19,9 @@ import requests  # only for multipart uploads
 import apiclient
 
 API = "https://api.telegram.org/bot{token}/{method}"
-YOUTUBE_RE = re.compile(r"(?:youtube\.com/(?:watch\?[^\s]*v=|shorts/|live/)|youtu\.be/)([A-Za-z0-9_-]{6,})")
+SOCIAL_RE = re.compile(r"(?:youtube\.com|youtu\.be|tiktok\.com|instagram\.com|instagr\.am|"
+                       r"facebook\.com|fb\.watch|fb\.me)", re.I)
+MEDIA_LINK_RE = re.compile(r"https?://\S+\.(?:mp4|mov|m4v|webm|mkv|avi)(?:\?\S*)?$", re.I)
 DATA_DIR = os.environ.get("DATA_DIR", "/data")
 WORK_DIR = os.path.join(DATA_DIR, "work")
 UPLOAD_DIR = os.path.join(DATA_DIR, "uploads")
@@ -30,13 +32,16 @@ POLL_TIMEOUT = 420
 SLOW_AFTER = 25
 
 MSG = {
-    "start": "ابعتلي الفيديو نفسه هنا وأنا أطلعلك أحسن لقطة منه.\n"
+    "start": "ابعتلي لينك يوتيوب، أو نزّل الفيديو نفسه هنا، وأنا أطلعلك أحسن لقطة منه.\n"
              "هجبلك ستيكر، وفيديو بالصوت، ونسخة مربعة تتضاف ستيكر في الواتس.",
     "upload_working": "استلمت الفيديو، برفعه للسيرفر…",
+    "url_working": "استلمت اللينك، بنزّل الفيديو…",
+    "social_blocked": "لينكات يوتيوب وتيك توك وانستجرام وفيسبوك مش بتشتغل من السيرفر. "
+                      "نزّل الفيديو على جهازك وابعته هنا، وأنا هطلعلك اللقطة.",
     "encoding": "بجهز اللقطة… استنى شوية",
     "slow": "الموقع لسه بيشتغل على اللقطة. استنى شوية كمان.",
     "busy": "في لقطة بتتجهز دلوقتي. استنى تخلص وبعدين ابعت التاني.",
-    "no_link": "ابعتلي الفيديو نفسه هنا. لينك يوتيوب مش مضمون من السيرفر، الفيديو بيشتغل دايماً.",
+    "no_link": "ابعتلي الفيديو نفسه هنا، أو لينك مباشر لملف فيديو.",
     "too_big": "الفيديو كبير أوي. تيليجرام مش بيسمح للبوت ينزّل أكتر من 20 ميجا. "
                "ابعت حاجة أصغر.",
     "failed": "حصلت مشكلة وأنا بجهز اللقطة. جرب تاني بعد شوية.",
@@ -227,10 +232,37 @@ def prune_uploads(keep_hours=24):
             pass
 
 
-def run_job(src, index, workdir, api, chat_id, status_id=None, reply_to=None):
-    """Send the video to the service, wait, download and deliver."""
+def fetch_direct(url, dest, max_bytes=MAX_UPLOAD_BYTES):
+    """Download a direct video file link (not a page). Streams, so a big file cannot
+    fill memory, and stops at the same limit Telegram imposes."""
+    headers = {"User-Agent": "Mozilla/5.0 (compatible; clipbot/1.0)"}
+    n = 0
+    with requests.get(url, headers=headers, stream=True, timeout=120) as r:
+        if r.status_code not in (200, 206):
+            raise RuntimeError(f"link {r.status_code}")
+        ctype = (r.headers.get("Content-Type") or "").lower()
+        if ctype and not (ctype.startswith("video/") or "octet-stream" in ctype):
+            raise RuntimeError(f"not a video ({ctype[:40]})")
+        os.makedirs(os.path.dirname(dest), exist_ok=True)
+        with open(dest, "wb") as fh:
+            for chunk in r.iter_content(256 * 1024):
+                n += len(chunk)
+                if n > max_bytes:
+                    raise RuntimeError("too big")
+                fh.write(chunk)
+    if n < 1024:
+        raise RuntimeError("empty file")
+    return n
+
+
+def run_job(src, index, workdir, api, chat_id, status_id=None, reply_to=None, kind="file"):
+    """Send the video, or the link, to the service; wait; download and deliver.
+    Which one it is only changes the call: the site owns the rest."""
     try:
-        answer = apiclient.submit_file(src, index=index)
+        if kind == "url":
+            answer = apiclient.submit_url(src, index=index)
+        else:
+            answer = apiclient.submit_file(src, index=index)
         job_id = apiclient.job_id_of(answer)
     except (apiclient.ApiError, requests.RequestException) as exc:
         print("submit failed:", exc, file=sys.stderr)
@@ -258,7 +290,7 @@ def run_job(src, index, workdir, api, chat_id, status_id=None, reply_to=None):
 
     window = answer.get("window") or answer.get("snapped") or []
     candidates = answer.get("candidates") or 1
-    save_job(chat_id, src, index, int(candidates), window, workdir, "file")
+    save_job(chat_id, src, index, int(candidates), window, workdir, kind)
 
     caption = "⏱ %s — %s" % (stamp(window[0]), stamp(window[1])) if len(window) >= 2 else None
     if files.get("sticker"):
@@ -286,8 +318,25 @@ def worker(api, jobs, busy):
         busy.set()
         workdir = tempfile.mkdtemp(dir=WORK_DIR)
         try:
+            job_kind = "url" if kind == "url" else "file"
             if kind == "again":
-                pass                      # src is already the saved upload on disk
+                previous = load_job(chat_id)
+                if not previous or not previous["src"]:
+                    api.send_message(chat_id, MSG["no_link"])
+                    raise _Skip()
+                src, job_kind = previous["src"], previous["kind"]
+                if job_kind == "file" and not os.path.exists(src):
+                    api.send_message(chat_id, MSG["no_link"])
+                    raise _Skip()
+            elif kind == "linkfile":
+                dest = os.path.join(UPLOAD_DIR, f"{chat_id}.upload")
+                try:
+                    fetch_direct(src, dest)
+                except RuntimeError as exc:
+                    print("direct link failed:", exc, file=sys.stderr)
+                    api.send_message(chat_id, MSG["too_big"] if "big" in str(exc).lower() else MSG["failed"])
+                    raise _Skip()
+                src, job_kind = dest, "file"
             elif kind == "file":
                 dest = os.path.join(UPLOAD_DIR, f"{chat_id}.upload")
                 try:
@@ -299,10 +348,12 @@ def worker(api, jobs, busy):
                     raise _Skip()
                 src = dest
             prune_uploads()
-            sent = api.send_message(chat_id, MSG["upload_working"]) if kind != "again" else None
+            sent = None
+            if kind != "again":
+                sent = api.send_message(chat_id, MSG["url_working"] if kind == "url" else MSG["upload_working"])
             try:
                 run_job(src, index, workdir, api, chat_id,
-                        status_id=(sent or {}).get("message_id"), reply_to=reply_to)
+                        status_id=(sent or {}).get("message_id"), reply_to=reply_to, kind=job_kind)
             except RuntimeError as exc:
                 text = str(exc)
                 api.send_message(chat_id, MSG["api_down"] if text.startswith("api") else MSG["failed"])
@@ -333,6 +384,16 @@ def handle_message(api, msg, jobs, busy):
             return
         jobs.put((chat_id, "file", up["file_id"], 0, msg.get("message_id")))
         return
+    if SOCIAL_RE.search(text):
+        api.send_message(chat_id, MSG["social_blocked"])
+        return
+    direct = MEDIA_LINK_RE.search(text)
+    if direct:
+        if busy.is_set():
+            api.send_message(chat_id, MSG["busy"])
+            return
+        jobs.put((chat_id, "linkfile", direct.group(0), 0, msg.get("message_id")))
+        return
     api.send_message(chat_id, MSG["no_link"])
 
 
@@ -353,9 +414,6 @@ def handle_callback(api, cb, jobs, busy):
             api.send_message(chat_id, MSG["no_more"])
             return
         api.send_message(chat_id, MSG["another"])
-        if not job["src"] or not os.path.exists(job["src"]):
-            api.send_message(chat_id, MSG["no_link"])
-            return
         jobs.put((chat_id, "again", job["src"], nxt, None))
         return
     path = {"video": "video.mp4", "sticker": "sticker.webm",
