@@ -1,0 +1,17 @@
+# إعداد Render لموقع لقطة (Docker، الخطة المجانية)
+services:
+  - type: web
+    name: laqta
+    runtime: docker
+    plan: free
+    region: frankfurt          # أقرب منطقة لمصر
+    dockerfilePath: ./Dockerfile
+    healthCheckPath: /healthz.php
+    autoDeploy: true
+    envVars:
+      - key: CLIP_MAX_UPLOAD_MB
+        value: "40"
+      - key: CLIP_MAX_DURATION
+        value: "120"
+      - key: CLIP_KEEP_HOURS
+        value: "2"

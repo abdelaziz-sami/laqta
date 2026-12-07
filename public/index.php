@@ -1,0 +1,71 @@
+<?php
+declare(strict_types=1);
+
+define('CLIPWEB', true);
+require dirname(__DIR__) . '/app/bootstrap.php';
+
+$maxBytes = effective_max_bytes($config);
+$maxMb    = max(1, (int)floor($maxBytes / (1024 * 1024)));
+$maxMin   = (int)round(((int)$config['max_duration_sec']) / 60);
+$title    = 'ارفع فيديو';
+
+require __DIR__ . '/../app/views/header.php';
+?>
+
+<section class="hero">
+  <h1>طلع ستيكر وكليب من أي فيديو</h1>
+  <p class="lead">ارفع فيديو من موبايلك أو الكمبيوتر، والموقع بيختار أقوى لقطة فيه ويرجعلك الملفات جاهزة.</p>
+</section>
+
+<form id="upload-form" class="card upload-card" action="<?= h(url('upload.php')) ?>" method="post" enctype="multipart/form-data" data-max-bytes="<?= (int)$maxBytes ?>">
+  <div id="dropzone" class="dropzone">
+    <input id="file-input" class="file-input" type="file" name="video"
+           accept="video/mp4,video/quicktime,video/x-matroska,video/webm,video/x-m4v,video/3gpp,video/x-msvideo,.mp4,.mov,.mkv,.webm,.m4v,.3gp,.avi">
+    <div class="dropzone-inner">
+      <span class="drop-icon" aria-hidden="true"><?= icon('upload') ?></span>
+      <p class="drop-title">اسحب الفيديو هنا</p>
+      <p class="drop-sub">أو اضغط واختار من جهازك</p>
+      <button type="button" class="btn btn-ghost" id="pick-btn">اختار فيديو</button>
+    </div>
+    <div id="file-chosen" class="file-chosen" hidden>
+      <span id="file-name"></span>
+      <span id="file-size" class="muted"></span>
+      <button type="button" class="link-btn" id="clear-btn">تغيير</button>
+    </div>
+  </div>
+
+  <p class="hint">
+    أقصى حجم <b><?= $maxMb ?> ميجا</b> ·
+    أقصى طول <b><?= $maxMin ?> دقايق</b> ·
+    mp4, mov, mkv, webm, 3gp
+  </p>
+
+  <div id="progress-wrap" class="progress-wrap" hidden>
+    <div class="progress"><div id="progress-bar" class="progress-bar"></div></div>
+    <p id="progress-label" class="progress-label">بجهز الرفع…</p>
+  </div>
+
+  <div id="form-error" class="alert" hidden></div>
+
+  <button type="submit" class="btn btn-primary btn-block" id="submit-btn" disabled>ارفع وطلع اللقطة</button>
+</form>
+
+<section class="features">
+  <div class="feature">
+    <span class="feature-icon"><?= icon('sticker') ?></span>
+    <h3>ستيكر تليجرام</h3>
+    <p>512×512، 3 ثواني، VP9 من غير صوت، أقل من 256 ك.ب.</p>
+  </div>
+  <div class="feature">
+    <span class="feature-icon"><?= icon('phone') ?></span>
+    <h3>كليب رأسي بالصوت</h3>
+    <p>720×1280 بخلفية مموّهة، جاهز للستوري والريلز.</p>
+  </div>
+  <div class="feature">
+    <span class="feature-icon"><?= icon('chat') ?></span>
+    <h3>مربع للواتساب</h3>
+    <p>512×512 بالصوت، أقل من 500 ك.ب، لستيكر متحرك.</p>
+  </div>
+</section>
+
+<?php require __DIR__ . '/../app/views/footer.php'; ?>

@@ -1,0 +1,9 @@
+.git
+.gitignore
+*.zip
+storage/jobs/*
+storage/queue/*
+storage/running/*
+storage/logs/*
+storage/limits/*
+storage/*.lock

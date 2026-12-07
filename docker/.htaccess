@@ -1,0 +1,6 @@
+# المشروع مش المفروض يتقدم كجذر للموقع، بس لو حصل ده بالغلط: ممنوع الوصول
+Require all denied
+<IfModule mod_access_compat.c>
+  Order allow,deny
+  Deny from all
+</IfModule>
